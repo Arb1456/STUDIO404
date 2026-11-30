@@ -8,6 +8,7 @@ import {
     planSessionInvoice,
     sessionNote,
     formFieldsFor,
+    draftAlertText,
 } from '../lib/session-invoice.ts';
 
 const MINI = SESSION_CALENDARS.qMWxfnMOJQ1KA6zGsHCB;
@@ -226,4 +227,16 @@ test('text answers never produce NaN', () => {
     assert.ok(p.items.every((i) => Number.isFinite(i.amount)));
     assert.ok(Number.isFinite(p.total));
     assert.deepEqual(pick(p)[1], ['Additional backdrop (2 × $25)', 50]);
+});
+
+test('draftAlertText: photo draft with a flagged count includes the problem; clean photo and mini unchanged', () => {
+    const extras = parseExtras({ extraOutfits: '40' });
+    const p = planSessionInvoice({ offer: PORTRAIT, extras, startTime: PHOTO_START, today: TODAY, depositPaid: 50 });
+    const problem = reviewReason(extras, p);
+    const flagged = draftAlertText(PORTRAIT, problem, 'Ann (Portrait Session)', '$1 due x');
+    assert.match(flagged, /^PHOTO SESSION invoice drafted at the STARTING price/);
+    assert.match(flagged, /extra outfits answer was "40"/);
+    assert.doesNotMatch(draftAlertText(PORTRAIT, null, 'n', 'p'), /CHECK:/);
+    assert.match(draftAlertText(MINI, 'odd', 'n', 'p'), /NEEDS A CHECK.*odd/);
+    assert.equal(draftAlertText(MINI, null, 'n', 'p'), null);
 });

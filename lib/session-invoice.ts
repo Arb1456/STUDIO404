@@ -273,3 +273,13 @@ export function ledgerAdd(ledger: string, id: string): string {
     if (!ids.includes(id)) ids.push(id);
     return ids.join(' ');
 }
+
+/** Text André gets when a draft is NOT sent (needs a check, or a photo session at the starting price). */
+export function draftAlertText(offer: SessionOffer, problem: string | null, name: string, parts: string): string | null {
+    if (offer.draftOnly) {
+        const note = problem ? ` CHECK: ${problem}` : '';
+        return `PHOTO SESSION invoice drafted at the STARTING price (not sent): ${name}, ${parts}.${note} Adjust to the agreed price in GHL > Payments > Invoices, then click Send.`;
+    }
+    if (problem) return `Session invoice NEEDS A CHECK (draft, not sent): ${name}, ${parts}. ${problem} Fix it in GHL > Payments > Invoices, then click Send.`;
+    return null;
+}

@@ -7,6 +7,7 @@ import {
     ledgerHas,
     parseExtras,
     reviewReason,
+    draftAlertText,
     planSessionInvoice,
     sessionNote,
     torontoDate,
@@ -228,8 +229,9 @@ export async function POST(req: Request) {
         const problem = reviewReason(extras, plan);
         const sendNow = mode === 'send' && !offer.draftOnly && !problem;
 
-        if (problem && !offer.draftOnly) {
-            await textAndre(`Session invoice NEEDS A CHECK (draft, not sent): ${name}, ${parts}. ${problem} Fix it in GHL > Payments > Invoices, then click Send.`);
+        const draftAlert = draftAlertText(offer, problem, name, parts);
+        if (draftAlert) {
+            await textAndre(draftAlert);
         } else if (sendNow) {
             await ghl(`/invoices/${created._id}/send`, {
                 method: 'POST',
@@ -242,8 +244,6 @@ export async function POST(req: Request) {
                     sentFrom: { fromName: 'Andre Beaudin', fromEmail: 'andre@thestudio404.ca' },
                 }),
             });
-        } else if (offer.draftOnly) {
-            await textAndre(`PHOTO SESSION invoice drafted at the STARTING price (not sent): ${name}, ${parts}. Adjust to the agreed price in GHL > Payments > Invoices, then click Send.`);
         } else {
             const group = offer.includedPeople && extras.people == null ? ' Group size was not answered on the form; check it.' : '';
             await textAndre(`Session invoice READY TO REVIEW (draft, not sent): ${name}, ${parts}.${group} Open GHL > Payments > Invoices, check it and click Send.`);
