@@ -10,6 +10,7 @@ import Footer from '@/components/layout/Footer';
 import { newEventId, trackBookingClick, trackLead } from '@/lib/tracking';
 import { openCalendar } from '@/lib/attribution';
 import { bookingUrl } from '@/lib/booking';
+import { STANDARD_PACKAGE, SESSION_ADDONS } from '@/lib/session-package';
 import { isHolidaySeason, HOLIDAY_OFFERS, HOLIDAY_HERO_IMAGE, HOLIDAY_ROUTES } from '@/lib/holiday';
 
 interface SessionType {
@@ -68,6 +69,9 @@ const HOLIDAY_SESSIONS: SessionType[] = isHolidaySeason()
         landingUrl: o === HOLIDAY_OFFERS.mini ? HOLIDAY_ROUTES.minis : HOLIDAY_ROUTES.fullSession,
     }))
     : [];
+
+/** Standard sessions use the shared package; holiday offers keep their own count. */
+const editCount = (s: SessionType) => (s.landingUrl ? s.photoCount : STANDARD_PACKAGE.edits);
 
 const SESSIONS: SessionType[] = [
     ...HOLIDAY_SESSIONS,
@@ -298,7 +302,7 @@ const SessionCalendarModal: React.FC<{
                                         <strong className="text-charcoal">$50 deposit required</strong> to secure your booking
                                     </p>
                                     <p className="text-xs text-charcoal/50 mt-1">
-                                        Final price determined after consultation
+                                        Add-ons and details confirmed after booking
                                     </p>
                                 </div>
 
@@ -597,7 +601,7 @@ const PhotoshootPage: React.FC = () => {
 
                                     <Reveal delay={0.1}>
                                         <p className="text-lg leading-relaxed text-charcoal/80 mb-8 border-l-2 border-charcoal/20 pl-6">
-                                            {selectedSession.description} Included in this basic package is a {selectedSession.duration} guided session with our senior photographer and {selectedSession.photoCount} professionally retouched high-resolution images.
+                                            {selectedSession.description} Included in this basic package is a {selectedSession.duration} guided session with our senior photographer and {editCount(selectedSession)} professionally retouched high-resolution images.
                                         </p>
                                     </Reveal>
 
@@ -606,7 +610,9 @@ const PhotoshootPage: React.FC = () => {
                                             {[
                                                 `${selectedSession.duration} Studio Session`,
                                                 "Professional Lighting Setup",
-                                                `${selectedSession.photoCount} Retouched Images`,
+                                                `${editCount(selectedSession)} Retouched Images`,
+                                                `${STANDARD_PACKAGE.outfits} Outfit`,
+                                                `${STANDARD_PACKAGE.backdrops} Backdrop`,
                                                 "Online Private Gallery"
                                             ].map((feature, i) => (
                                                 <div key={i} className="flex items-center gap-3">
@@ -616,12 +622,17 @@ const PhotoshootPage: React.FC = () => {
                                                     <span className="text-sm font-medium text-charcoal">{feature}</span>
                                                 </div>
                                             ))}
-                                            <div className="pt-4 border-t border-charcoal/10 space-y-2">
+                                            <div className="pt-4 border-t border-charcoal/10 space-y-3">
+                                                <p className="text-xs uppercase tracking-widest text-charcoal/50">Add-ons</p>
+                                                <ul className="space-y-1.5">
+                                                    {SESSION_ADDONS.filter((a) => a.id !== 'person' && a.id !== 'pet').map((a) => (
+                                                        <li key={a.id} className="text-sm text-charcoal/80">
+                                                            {a.label} · +${a.price}{a.minutes > 0 ? ` · +${a.minutes} min` : ''}
+                                                        </li>
+                                                    ))}
+                                                </ul>
                                                 <p className="text-xs text-charcoal/60 italic">
-                                                    Note: The photographer will contact you for more details regarding your shoot to determine your needs.
-                                                </p>
-                                                <p className="text-xs text-charcoal/60 italic">
-                                                    Additional creative direction, more edited photos, additional outfit changes, and use of complex posing and sets will increase the final price.
+                                                    After you book, you'll get a short form to tell us about your shoot: your vision, who's in it, outfits and add-ons. Complex shoots or extra set-up may change the final price.
                                                 </p>
                                             </div>
                                         </div>
