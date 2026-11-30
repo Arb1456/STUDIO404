@@ -170,3 +170,60 @@ test('booking-form add-ons stay on the invoice when the day-after form is blank 
         assert.deepEqual(pick(p).filter(([n]) => n.startsWith('Add-on')), [['Add-on: 4 More Edited Photos', 40]]);
     }
 });
+
+// --- Standard session package add-ons on photo drafts ---
+const PHOTO_START = '2026-12-10T15:00:00-05:00';
+const plan = (offer, raw, depositPaid = 50) =>
+    planSessionInvoice({ offer, extras: parseExtras(raw), startTime: PHOTO_START, today: TODAY, depositPaid });
+
+test('photo: formFieldsFor includes the pricing detail fields, mini/holiday do not', () => {
+    const photo = formFieldsFor('photo');
+    assert.equal(photo['3OjZxA44sRT3PMqI1KrO'], 'extraOutfits');
+    assert.equal(photo['eVo2rBZ0z5cne5VJuWyY'], 'extraBackdrops');
+    assert.equal(photo['nhXmFxyezkcNbVCz06uJ'], 'sessionAddons');
+    assert.equal(photo['pVYHfrFARNTk3F8eNYmC'], undefined); // vision: text, not an invoice input
+    for (const k of ['mini', 'holiday']) {
+        const f = formFieldsFor(k);
+        for (const id of ['3OjZxA44sRT3PMqI1KrO', 'eVo2rBZ0z5cne5VJuWyY', 'nhXmFxyezkcNbVCz06uJ']) assert.equal(f[id], undefined);
+    }
+});
+
+test('Portrait, deposit paid, 2 outfits + 1 backdrop + album: package lines, HST on 225 + 100', () => {
+    const p = plan(PORTRAIT, { extraOutfits: '2', extraBackdrops: 1, sessionAddons: ['Full Proof Album (+$35)'] });
+    assert.deepEqual(pick(p), [
+        ['Portrait Session – Remainder', 175],
+        ['Outfit + backdrop together', 40],
+        ['Additional outfit', 25],
+        ['Full Proof Album', 35],
+        ['HST - Manual entry', 42.25],
+    ]);
+    assert.equal(p.total, 317.25);
+    assert.equal(PORTRAIT.draftOnly, true);
+});
+
+test('Full Holiday with Session Extra Outfits = 3 on the contact: no outfit line', () => {
+    // the route only feeds formFieldsFor(kind) keys, so a holiday booking never sees these answers
+    const p = plan(FULL, {}, 75);
+    assert.deepEqual(pick(p), [['Full Holiday Session – Balance', 175], ['HST - Manual entry', 32.5]]);
+    const direct = plan(FULL, { extraOutfits: 3, extraBackdrops: 3, sessionAddons: ['Full Proof Album (+$35)'] }, 75);
+    assert.deepEqual(pick(direct), pick(p));
+});
+
+test('album ticked on booking form and detail form: one album line', () => {
+    const p = plan(PORTRAIT, { addons: ['Full Proof Album, every photo from your session (+$35)'], sessionAddons: ['Full Proof Album (+$35)', '4 More Edited Photos (+$40)'] });
+    assert.deepEqual(pick(p).filter(([n]) => /Album|Edited/.test(n)), [['Full Proof Album', 35], ['4 More Edited Photos', 40]]);
+});
+
+test('Session Extra Outfits = 40: capped at 10 and reviewReason names the answer', () => {
+    const extras = parseExtras({ extraOutfits: '40' });
+    const p = planSessionInvoice({ offer: PORTRAIT, extras, startTime: PHOTO_START, today: TODAY, depositPaid: 50 });
+    assert.match(pick(p)[1][0], /Additional outfit \(10 × \$25\)/);
+    assert.match(reviewReason(extras, p), /extra outfits answer was "40"/);
+});
+
+test('text answers never produce NaN', () => {
+    const p = plan(PORTRAIT, { extraOutfits: 'none', extraBackdrops: '2 backdrops', sessionAddons: undefined });
+    assert.ok(p.items.every((i) => Number.isFinite(i.amount)));
+    assert.ok(Number.isFinite(p.total));
+    assert.deepEqual(pick(p)[1], ['Additional backdrop (2 × $25)', 50]);
+});

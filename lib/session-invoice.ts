@@ -1,5 +1,5 @@
 /**
- * Session auto-invoice: pure pricing and due-date rules (no network, no imports).
+ * Session auto-invoice: pure pricing and due-date rules (no network; only imports the pure lib/session-package.ts).
  * Used by app/api/session-invoice/route.ts; tested by tests/session-invoice.test.mjs.
  * Self-contained on purpose: the rental auto-invoice (lib/rental-invoice.ts) stays untouched.
  *
@@ -14,6 +14,8 @@
  *   invoice is ALWAYS a draft at the starting price for André to adjust and send.
  */
 
+import { DETAIL_FIELDS, parseCount, priceSessionExtras, type SessionDetails, type SessionTypeRules } from './session-package.ts';
+
 export type SessionKind = 'mini' | 'holiday' | 'photo';
 
 export interface SessionOffer {
@@ -26,13 +28,15 @@ export interface SessionOffer {
     includedPeople: number | null;
     extraPersonFee: number;
     petFee: number;
+    /** Standard-package rules (photo sessions only: people limit and pets, null/false until André sets them). */
+    rules: SessionTypeRules;
     /** Never sent automatically; André reviews it first. */
     draftOnly: boolean;
 }
 
-const mini: SessionOffer = { kind: 'mini', name: 'Holiday Mini', price: 125, deposit: 50, includedPeople: 5, extraPersonFee: 15, petFee: 25, draftOnly: false };
-const holiday: SessionOffer = { kind: 'holiday', name: 'Full Holiday Session', price: 250, deposit: 75, includedPeople: 6, extraPersonFee: 15, petFee: 25, draftOnly: false };
-const photo = (name: string, price: number): SessionOffer => ({ kind: 'photo', name, price, deposit: 50, includedPeople: null, extraPersonFee: 0, petFee: 0, draftOnly: true });
+const mini: SessionOffer = { kind: 'mini', name: 'Holiday Mini', price: 125, deposit: 50, includedPeople: 5, extraPersonFee: 15, petFee: 25, rules: { includedPeople: null, petsAllowed: false }, draftOnly: false };
+const holiday: SessionOffer = { kind: 'holiday', name: 'Full Holiday Session', price: 250, deposit: 75, includedPeople: 6, extraPersonFee: 15, petFee: 25, rules: { includedPeople: null, petsAllowed: false }, draftOnly: false };
+const photo = (name: string, price: number): SessionOffer => ({ kind: 'photo', name, price, deposit: 50, includedPeople: null, extraPersonFee: 0, petFee: 0, rules: { includedPeople: null, petsAllowed: false }, draftOnly: true });
 
 /** GHL calendar id -> offer. Prices match the site (PhotoshootPage, lib/holiday.ts). */
 export const SESSION_CALENDARS: Record<string, SessionOffer> = {
@@ -56,7 +60,7 @@ export const HOLIDAY_ADDON_PRICES: { match: string; name: string; price: number 
     { match: 'Full Proof Album', name: 'Add-on: Full Proof Album', price: 35 },
 ];
 
-export type FormFieldKey = 'people' | 'pet' | 'petOld' | 'addons' | 'lateAddons';
+export type FormFieldKey = 'people' | 'pet' | 'petOld' | 'addons' | 'lateAddons' | 'extraOutfits' | 'extraBackdrops' | 'sessionAddons';
 
 /** GHL contact fields shared by every session type. */
 const SHARED_FIELDS: Record<string, FormFieldKey> = {
@@ -80,9 +84,17 @@ const ADDON_FIELDS: Partial<Record<SessionKind, Record<string, FormFieldKey>>> =
     },
 };
 
+/**
+ * Photo-session detail form: only the answers that change the price (text fields like "vision" are not invoice
+ * inputs). Holiday offers must never read these: the contact keeps them from earlier bookings.
+ */
+const PHOTO_DETAIL_FIELDS: Record<string, FormFieldKey> = Object.fromEntries(
+    Object.entries(DETAIL_FIELDS).filter(([, k]) => k === 'extraOutfits' || k === 'extraBackdrops' || k === 'sessionAddons'),
+) as Record<string, FormFieldKey>;
+
 /** Contact field id -> answer key, for one session type. */
 export function formFieldsFor(kind: SessionKind): Record<string, FormFieldKey> {
-    return { ...SHARED_FIELDS, ...(ADDON_FIELDS[kind] ?? {}) };
+    return { ...SHARED_FIELDS, ...(kind === 'photo' ? PHOTO_DETAIL_FIELDS : {}), ...(ADDON_FIELDS[kind] ?? {}) };
 }
 
 export const HST_RATE = 0.13;
@@ -116,6 +128,10 @@ export interface SessionExtras {
     addons: string[];
     /** Set when the head-count answer was rejected as implausible; holds what the client typed. */
     peopleRejected?: string;
+    /** Standard-package answers from the photo-session detail form (photo offers only). */
+    details?: SessionDetails;
+    /** Count answers that were capped (label of the answer -> what the client typed). */
+    countsFlagged?: { label: string; answer: string }[];
 }
 
 /**
@@ -123,19 +139,48 @@ export interface SessionExtras {
  * pet (pet_coming radio, current), petOld (bringing_a_pet checkbox, older bookings), addons (booking form),
  * lateAddons (day-after form; own field so it can't overwrite the booking answers). See formFieldsFor.
  */
-export function parseExtras(raw: { people?: unknown; pet?: unknown; petOld?: unknown; addons?: unknown; lateAddons?: unknown }): SessionExtras {
+export function parseExtras(raw: { people?: unknown; pet?: unknown; petOld?: unknown; addons?: unknown; lateAddons?: unknown; extraOutfits?: unknown; extraBackdrops?: unknown; sessionAddons?: unknown }): SessionExtras {
     const n = raw.people === '' || raw.people == null ? NaN : Number(raw.people);
     const yes = (v: unknown) => (Array.isArray(v) ? v : [v]).some((x) => String(x).trim().toLowerCase() === 'yes');
     const pet = raw.pet != null && raw.pet !== '' ? yes(raw.pet) : yes(raw.petOld);
     const list = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []).map(String).filter(Boolean);
     const addons = [...new Set([...list(raw.addons), ...list(raw.lateAddons)])];
-    if (Number.isFinite(n) && n > MAX_PEOPLE) return { people: null, pet, addons, peopleRejected: String(raw.people) };
-    return { people: Number.isFinite(n) && n > 0 ? Math.round(n) : null, pet, addons };
+    const people = Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+
+    // Standard-package answers (detail form). Counts go through parseCount: never NaN, capped and flagged.
+    let details: SessionDetails | undefined;
+    const countsFlagged: { label: string; answer: string }[] = [];
+    if (raw.extraOutfits !== undefined || raw.extraBackdrops !== undefined || raw.sessionAddons !== undefined) {
+        const count = (v: unknown, label: string) => {
+            const c = parseCount(v);
+            if (c.flagged !== undefined) countsFlagged.push({ label, answer: c.flagged });
+            return c.n;
+        };
+        // Booking-form and detail-form ticks are merged so the same add-on is billed once.
+        const ticked = (prefix: string) => [...addons, ...list(raw.sessionAddons)].some((x) => x.trim().startsWith(prefix));
+        details = {
+            people,
+            pet,
+            extraOutfits: count(raw.extraOutfits, 'extra outfits'),
+            extraBackdrops: count(raw.extraBackdrops, 'extra backdrops'),
+            album: ticked('Full Proof Album'),
+            moreEdits: ticked('4 More Edited Photos'),
+        };
+    }
+    const out: SessionExtras = { people, pet, addons };
+    if (details) out.details = details;
+    if (countsFlagged.length) out.countsFlagged = countsFlagged;
+    if (Number.isFinite(n) && n > MAX_PEOPLE) return { ...out, people: null, peopleRejected: String(raw.people), ...(details ? { details: { ...details, people: null } } : {}) };
+    return out;
 }
 
 /** Why an invoice must stay a draft for André to check, or null if it looks normal. */
 export function reviewReason(extras: SessionExtras, plan: SessionInvoicePlan): string | null {
     if (extras.peopleRejected) return `The group-size answer was "${extras.peopleRejected}", which can't be a head count, so no extra-people fee was added. Ask the client how many people are coming.`;
+    if (extras.countsFlagged?.length) {
+        const f = extras.countsFlagged[0];
+        return `The ${f.label} answer was "${f.answer}", which is too many for one session, so it was capped at 10. Check it with the client.`;
+    }
     if (plan.total > MAX_AUTO_SEND_TOTAL) return `The total is $${plan.total.toFixed(2)}, which is unusually high.`;
     return null;
 }
@@ -175,6 +220,9 @@ export function planSessionInvoice(input: {
         if (extraPeople > 0)
             extraItems.push({ name: `Additional people (${extraPeople} × $${offer.extraPersonFee})`, description: `${extras.people} people, ${offer.includedPeople} included`, amount: extraPeople * offer.extraPersonFee });
         if (extras.pet) extraItems.push({ name: 'Pet cleaning fee', description: '', amount: offer.petFee });
+    }
+    if (offer.kind === 'photo' && extras.details) {
+        for (const i of priceSessionExtras(extras.details, offer.rules).items) extraItems.push({ name: i.name, description: i.description, amount: i.amount });
     }
     if (offer.kind !== 'photo') {
         for (const a of HOLIDAY_ADDON_PRICES)
