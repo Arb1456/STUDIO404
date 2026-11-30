@@ -101,3 +101,20 @@ export function parseCount(v: unknown): { n: number; flagged?: string } {
     if (n > MAX_EXTRA) return { n: MAX_EXTRA, flagged: String(v) };
     return { n };
 }
+
+/** Keys of the photo-session detail form. The pet and people answers reuse the shared fields in lib/session-invoice.ts. */
+export type DetailFieldKey =
+    | 'extraOutfits' | 'extraBackdrops' | 'sessionAddons' | 'vision'
+    | 'images' | 'subjects' | 'outfitStyles' | 'notes';
+
+/** GHL contact custom-field id -> detail-form key (created by docs/plans/ghl-scripts/session_detail_fields.py). */
+export const DETAIL_FIELDS: Record<string, DetailFieldKey> = {
+    '3OjZxA44sRT3PMqI1KrO': 'extraOutfits',
+    'eVo2rBZ0z5cne5VJuWyY': 'extraBackdrops',
+    'nhXmFxyezkcNbVCz06uJ': 'sessionAddons',
+    'pVYHfrFARNTk3F8eNYmC': 'vision',
+    '8lrbBfKwp6sbwEnh7AGy': 'images',
+    'fA2VvLSgWA2iy5n5c9fY': 'subjects',
+    'EWKXEm3Qb3xPLaZDG2Fp': 'outfitStyles',
+    'eflwpgGAmMEBZpnOAYQ3': 'notes',
+};

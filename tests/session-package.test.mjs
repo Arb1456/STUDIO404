@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STANDARD_PACKAGE, SESSION_ADDONS, MAX_EXTRA, priceSessionExtras, parseCount } from '../lib/session-package.ts';
+import { STANDARD_PACKAGE, SESSION_ADDONS, MAX_EXTRA, priceSessionExtras, parseCount, DETAIL_FIELDS } from '../lib/session-package.ts';
 
 const none = { people: null, pet: false, extraOutfits: 0, extraBackdrops: 0, album: false, moreEdits: false };
 const rules = { includedPeople: null, petsAllowed: false };
@@ -93,4 +93,11 @@ test('parseCount reads text answers, never NaN', () => {
 test('parseCount caps absurd counts and flags them', () => {
     assert.deepEqual(parseCount(40), { n: 10, flagged: '40' });
     assert.deepEqual(parseCount('40 outfits'), { n: 10, flagged: '40 outfits' });
+});
+
+test('DETAIL_FIELDS: 8 distinct keys, 20-char GHL ids', () => {
+    const entries = Object.entries(DETAIL_FIELDS);
+    assert.equal(entries.length, 8);
+    assert.equal(new Set(entries.map(([, k]) => k)).size, 8);
+    for (const [id] of entries) assert.match(id, /^[A-Za-z0-9]{20}$/);
 });
