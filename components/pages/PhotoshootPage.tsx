@@ -289,7 +289,7 @@ const SessionCalendarModal: React.FC<{
                                     </div>
                                     <div className="flex items-center gap-3 text-charcoal/70">
                                         <Camera size={18} />
-                                        <span>{session.photoCount} retouched images included</span>
+                                        <span>{editCount(session)} retouched images included</span>
                                     </div>
                                     <div className="flex items-center gap-3 text-charcoal/70">
                                         <DollarSign size={18} />
@@ -609,10 +609,10 @@ const PhotoshootPage: React.FC = () => {
                                         <div className="space-y-4 mb-10">
                                             {[
                                                 `${selectedSession.duration} Studio Session`,
-                                                "Professional Lighting Setup",
                                                 `${editCount(selectedSession)} Retouched Images`,
                                                 `${STANDARD_PACKAGE.outfits} Outfit`,
                                                 `${STANDARD_PACKAGE.backdrops} Backdrop`,
+                                                "Professional Lighting Setup",
                                                 "Online Private Gallery"
                                             ].map((feature, i) => (
                                                 <div key={i} className="flex items-center gap-3">
