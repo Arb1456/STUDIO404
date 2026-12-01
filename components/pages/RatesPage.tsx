@@ -48,9 +48,12 @@ const RatesPage: React.FC<RatesPageProps> = ({ onBook }) => {
 
     const photoPackages = [
         { name: "Portrait", price: 225, description: "Professional lighting and direction for individuals." },
-        { name: "Family", price: 250, description: "Timeless captures for your loved ones." },
-        { name: "Newborn", price: 250, description: "Gentle, patient sessions for the newest arrivals." },
+        { name: "Family", price: 275, description: "Timeless captures for your loved ones." },
+        { name: "Couple", price: 250, description: "Intimate and creative sessions for you and your partner." },
         { name: "Birthday Session", price: 275, description: "Celebrate your milestone with a fun, styled commemorative shoot." },
+        { name: "Headshots", price: 150, description: "Professional branding and corporate headshots." },
+        { name: "Maternity", price: 250, description: "Documenting the beauty of motherhood." },
+        { name: "Newborn", price: 300, description: "Gentle, patient sessions for the newest arrivals." },
     ];
 
     const inclusions = [

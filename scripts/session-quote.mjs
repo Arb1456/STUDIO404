@@ -29,7 +29,7 @@ function quote(input) {
     const offer = input.calendarId ? SESSION_CALENDARS[input.calendarId] : null;
     if (input.calendarId && !offer) fail(`unknown calendar ${input.calendarId}`);
     if (offer && offer.kind !== 'photo') fail(`${offer.name} is not a standard photo session (holiday pricing stays in session-invoice.ts)`);
-    // No booking yet: every standard type has the same rules today (people limit null, no pets).
+    // No calendar given: generic rules (no people limit, no pets). Pass calendarId for the per-type rules.
     const rules = offer ? offer.rules : { includedPeople: null, petsAllowed: false };
 
     const raw = {};

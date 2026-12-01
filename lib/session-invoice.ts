@@ -36,20 +36,24 @@ export interface SessionOffer {
 
 const mini: SessionOffer = { kind: 'mini', name: 'Holiday Mini', price: 125, deposit: 50, includedPeople: 5, extraPersonFee: 15, petFee: 25, rules: { includedPeople: null, petsAllowed: false }, draftOnly: false };
 const holiday: SessionOffer = { kind: 'holiday', name: 'Full Holiday Session', price: 250, deposit: 75, includedPeople: 6, extraPersonFee: 15, petFee: 25, rules: { includedPeople: null, petsAllowed: false }, draftOnly: false };
-const photo = (name: string, price: number): SessionOffer => ({ kind: 'photo', name, price, deposit: 50, includedPeople: null, extraPersonFee: 0, petFee: 0, rules: { includedPeople: null, petsAllowed: false }, draftOnly: true });
+const photo = (name: string, price: number, rules: SessionTypeRules = { includedPeople: null, petsAllowed: false }): SessionOffer =>
+    ({ kind: 'photo', name, price, deposit: 50, includedPeople: null, extraPersonFee: 0, petFee: 0, rules, draftOnly: true });
 
 /** GHL calendar id -> offer. Prices match the site (PhotoshootPage, lib/holiday.ts). */
 export const SESSION_CALENDARS: Record<string, SessionOffer> = {
     qMWxfnMOJQ1KA6zGsHCB: mini,
     b4CiROJpNQTGDtossKxl: holiday,
-    KvztVUwlUSYo3EIOqSuR: photo('Portrait Session', 225),
-    qAl3TeqeHSmbM3Sisf1P: photo('Family Session', 250),
-    '919dkHA4q01rbGZ9Ykd0': photo('Couple Session', 250),
-    m7sfjF4uitPwOiwgP6PU: photo('Birthday Session', 275),
-    b2ZsgRNDYp1fcqodoPZu: photo('Headshots', 150),
-    GSWUXn108tS992TUjrrl: photo('Maternity Session', 250),
+    // Per-type rules: André, Nov 30 2026 (people included; pets are a +$25 add-on except Headshots).
+    KvztVUwlUSYo3EIOqSuR: photo('Portrait Session', 225, { includedPeople: 1, petsAllowed: true }),
+    qAl3TeqeHSmbM3Sisf1P: photo('Family Session', 275, { includedPeople: 5, petsAllowed: true }),
+    '919dkHA4q01rbGZ9Ykd0': photo('Couple Session', 250, { includedPeople: 2, petsAllowed: true }),
+    m7sfjF4uitPwOiwgP6PU: photo('Birthday Session', 275, { includedPeople: 3, petsAllowed: true }), // birthday person + 2 guests
+    b2ZsgRNDYp1fcqodoPZu: photo('Headshots', 150, { includedPeople: 1, petsAllowed: false }),
+    GSWUXn108tS992TUjrrl: photo('Maternity Session', 250, { includedPeople: 2, petsAllowed: true }), // + partner
+    t0I0yxtvrHnTfBUDDT70: photo('Newborn Session', 300, { includedPeople: 3, petsAllowed: true }), // baby + 2 parents; pets with care
+    // Retired Nov 30 2026 (Boudoir, Group scrapped; Product moves to the future Commercial section).
+    // Kept so invoices for any existing booking on these calendars still price correctly.
     lcgpfiqtvp8m4FeoA2uX: photo('Group Session', 325),
-    t0I0yxtvrHnTfBUDDT70: photo('Newborn Session', 250),
     Sy7MiF1EHCKW8avOJsoN: photo('Boudoir Session', 300),
     aImgtWNXqNxYWZS1rUtj: photo('Product Session', 275),
 };

@@ -240,3 +240,19 @@ test('draftAlertText: photo draft with a flagged count includes the problem; cle
     assert.match(draftAlertText(MINI, 'odd', 'n', 'p'), /NEEDS A CHECK.*odd/);
     assert.equal(draftAlertText(MINI, null, 'n', 'p'), null);
 });
+
+test('per-type photo rules (André, Nov 30 2026): people included + pets', async () => {
+    const { SESSION_CALENDARS } = await import('../lib/session-invoice.ts');
+    const { priceSessionExtras } = await import('../lib/session-package.ts');
+    const d = (people, pet) => ({ people, pet, extraOutfits: 0, extraBackdrops: 0, album: false, moreEdits: false });
+    const family = SESSION_CALENDARS.qAl3TeqeHSmbM3Sisf1P;
+    assert.equal(family.price, 275);
+    const f = priceSessionExtras(d(7, true), family.rules);
+    assert.deepEqual(f.items.map((i) => i.amount), [30, 25]); // 2 extra people + pet
+    assert.equal(f.minutes, 30);
+    assert.equal(SESSION_CALENDARS.t0I0yxtvrHnTfBUDDT70.price, 300); // Newborn
+    const head = priceSessionExtras(d(1, true), SESSION_CALENDARS.b2ZsgRNDYp1fcqodoPZu.rules);
+    assert.equal(head.items.length, 0); // Headshots: no pet line
+    const bday = priceSessionExtras(d(3, false), SESSION_CALENDARS.m7sfjF4uitPwOiwgP6PU.rules);
+    assert.equal(bday.items.length, 0); // birthday person + 2 guests included
+});

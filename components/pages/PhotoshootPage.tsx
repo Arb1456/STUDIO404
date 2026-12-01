@@ -74,17 +74,16 @@ const HOLIDAY_SESSIONS: SessionType[] = isHolidaySeason()
 const editCount = (s: SessionType) => (s.landingUrl ? s.photoCount : STANDARD_PACKAGE.edits);
 
 const SESSIONS: SessionType[] = [
+    // Durations = the GHL booking length (base package); add-ons can add time (André, Nov 30 2026).
+    // Boudoir + Group retired; Product moves to the future Commercial section.
     ...HOLIDAY_SESSIONS,
-    { id: 'portrait', title: 'Portrait', price: 225, description: 'Capture your essence with professional lighting and direction.', image: getSessionImg('portrait'), duration: '1-2+ Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404portrait-session') },
-    { id: 'family', title: 'Family', price: 250, description: 'Timeless memories for the whole family in our spacious studio.', image: getSessionImg('family'), duration: '1.5-3 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404family-session') },
-    { id: 'couple', title: 'Couple', price: 250, description: 'Intimate and creative sessions for you and your partner.', image: getSessionImg('couple'), duration: '1.5-3 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404couples-session') },
-    { id: 'birthday', title: 'Birthday', price: 275, description: 'Celebrate another year with a fun, styled photoshoot.', image: getSessionImg('birthday'), duration: '1-2.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404birthday-session') },
-    { id: 'headshot', title: 'Headshots', price: 150, description: 'Professional branding and corporate headshots.', image: getSessionImg('headshot'), duration: '1-2.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404headshot-session') },
-    { id: 'maternity', title: 'Maternity', price: 250, description: 'Documenting the beauty of motherhood.', image: getSessionImg('maternity'), duration: '1.5-3.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404maternity-session') },
-    { id: 'group', title: 'Group', price: 325, description: 'Large group sessions for bands, teams, or friends.', image: getSessionImg('group'), duration: '1.5-3.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404group-session') },
-    { id: 'newborn', title: 'Newborn', price: 250, description: 'Safe, warm, and gentle sessions for the newest additions.', image: getSessionImg('newborn'), duration: '1.5-3.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404newborn-session') },
-    { id: 'boudoir', title: 'Boudoir', price: 300, description: 'Empowering and intimate sessions in a comfortable, private setting.', image: getSessionImg('boudoir'), duration: '1.5-3+ Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404boudoir-session') },
-    { id: 'product', title: 'Product', price: 275, description: 'High-quality commercial imagery to showcase your brand\'s products.', image: getSessionImg('product'), duration: '1.5-2.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404product-session') },
+    { id: 'portrait', title: 'Portrait', price: 225, description: 'Capture your essence with professional lighting and direction.', image: getSessionImg('portrait'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404portrait-session') },
+    { id: 'family', title: 'Family', price: 275, description: 'Timeless memories for the whole family in our spacious studio.', image: getSessionImg('family'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404family-session') },
+    { id: 'couple', title: 'Couple', price: 250, description: 'Intimate and creative sessions for you and your partner.', image: getSessionImg('couple'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404couples-session') },
+    { id: 'birthday', title: 'Birthday', price: 275, description: 'Celebrate another year with a fun, styled photoshoot.', image: getSessionImg('birthday'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404birthday-session') },
+    { id: 'headshot', title: 'Headshots', price: 150, description: 'Professional branding and corporate headshots.', image: getSessionImg('headshot'), duration: '45 Minutes', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404headshot-session') },
+    { id: 'maternity', title: 'Maternity', price: 250, description: 'Documenting the beauty of motherhood.', image: getSessionImg('maternity'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404maternity-session') },
+    { id: 'newborn', title: 'Newborn', price: 300, description: 'Safe, warm, and gentle sessions for the newest additions.', image: getSessionImg('newborn'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404newborn-session') },
 ];
 
 // Best-fit review per session type shown in the gallery testimonial card

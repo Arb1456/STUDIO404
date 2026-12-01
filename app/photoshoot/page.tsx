@@ -6,10 +6,10 @@ import { breadcrumbJsonLd } from '@/lib/structured-data';
 
 export const metadata: Metadata = {
     title: 'Book a Photoshoot | Studio 404 — Ottawa Photography Studio',
-    description: 'Book a professional photoshoot at Studio 404. Portrait, family, couple, headshot, maternity, newborn, boudoir, and product sessions available.',
+    description: 'Book a professional photoshoot at Studio 404. Portrait, family, couple, birthday, headshot, maternity and newborn sessions available.',
     openGraph: {
         title: 'Book a Photoshoot | Studio 404',
-        description: 'Portrait, family, couple, headshot, maternity, newborn, boudoir, and product sessions.',
+        description: 'Portrait, family, couple, birthday, headshot, maternity and newborn sessions.',
     },
     alternates: { canonical: '/photoshoot' },
 };
