@@ -48,6 +48,16 @@ export interface SessionTypeRules {
     /** Group size included in the price, or null when not set yet (no extra-people line). */
     includedPeople: number | null;
     petsAllowed: boolean;
+    /** Who the included people are, shown on the site and in the detail-form email, e.g. "baby + 2 parents". */
+    peopleNote?: string;
+}
+
+/** "1 person" / "Up to 3 people (the birthday person + 2 guests)": same words on the site and in the email. */
+export function includedPeopleText(rules: SessionTypeRules): string | null {
+    const n = rules.includedPeople;
+    if (n == null) return null;
+    if (n === 1) return '1 person';
+    return `Up to ${n} people` + (rules.peopleNote ? ` (${rules.peopleNote})` : '');
 }
 
 export interface PackageItem {

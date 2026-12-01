@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Check, Camera, Star, ArrowDown, X, Clock, DollarSign } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Camera, Star, ArrowDown, X, Clock, DollarSign, Users } from 'lucide-react';
 import { cloudinaryUrl } from '@/lib/cloudinary';
 import { Reveal } from '@/components/ui/Reveal';
 import { Button } from '@/components/ui/Button';
@@ -10,7 +10,8 @@ import Footer from '@/components/layout/Footer';
 import { newEventId, trackBookingClick, trackLead } from '@/lib/tracking';
 import { openCalendar } from '@/lib/attribution';
 import { bookingUrl } from '@/lib/booking';
-import { STANDARD_PACKAGE, SESSION_ADDONS } from '@/lib/session-package';
+import { STANDARD_PACKAGE, SESSION_ADDONS, includedPeopleText, type SessionTypeRules } from '@/lib/session-package';
+import { SESSION_CALENDARS } from '@/lib/session-invoice';
 import { isHolidaySeason, HOLIDAY_OFFERS, HOLIDAY_HERO_IMAGE, HOLIDAY_ROUTES } from '@/lib/holiday';
 
 interface SessionType {
@@ -25,6 +26,8 @@ interface SessionType {
     photoCount: number;
     galleryCount: number;
     calendarUrl: string;
+    /** GHL calendar id: people included + pets come from SESSION_CALENDARS (lib/session-invoice.ts). */
+    calendarId?: string;
     /** When set, the grid card goes to this landing page instead of opening the detail panel. */
     landingUrl?: string;
 }
@@ -71,19 +74,29 @@ const HOLIDAY_SESSIONS: SessionType[] = isHolidaySeason()
     : [];
 
 /** Standard sessions use the shared package; holiday offers keep their own count. */
+const rulesFor = (s: SessionType): SessionTypeRules | null => (s.calendarId ? SESSION_CALENDARS[s.calendarId]?.rules ?? null : null);
+const peopleText = (s: SessionType) => { const r = rulesFor(s); return r ? includedPeopleText(r) : null; };
+/** Add-ons a session type offers: extra people only with a set limit, pets only where allowed. */
+const addonsFor = (s: SessionType) => {
+    const r = rulesFor(s);
+    return SESSION_ADDONS.filter((a) => (a.id === 'person' ? r?.includedPeople != null : a.id === 'pet' ? !!r?.petsAllowed : true));
+};
+const addonLabel = (a: (typeof SESSION_ADDONS)[number], s: SessionType) =>
+    a.id === 'person' ? `Each additional person (over ${rulesFor(s)?.includedPeople})` : a.id === 'pet' ? 'Pet' : a.label;
+
 const editCount = (s: SessionType) => (s.landingUrl ? s.photoCount : STANDARD_PACKAGE.edits);
 
 const SESSIONS: SessionType[] = [
     // Durations = the GHL booking length (base package); add-ons can add time (André, Nov 30 2026).
     // Boudoir + Group retired; Product moves to the future Commercial section.
     ...HOLIDAY_SESSIONS,
-    { id: 'portrait', title: 'Portrait', price: 225, description: 'Capture your essence with professional lighting and direction.', image: getSessionImg('portrait'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404portrait-session') },
-    { id: 'family', title: 'Family', price: 275, description: 'Timeless memories for the whole family in our spacious studio.', image: getSessionImg('family'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404family-session') },
-    { id: 'couple', title: 'Couple', price: 250, description: 'Intimate and creative sessions for you and your partner.', image: getSessionImg('couple'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404couples-session') },
-    { id: 'birthday', title: 'Birthday', price: 275, description: 'Celebrate another year with a fun, styled photoshoot.', image: getSessionImg('birthday'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404birthday-session') },
-    { id: 'headshot', title: 'Headshots', price: 150, description: 'Professional branding and corporate headshots.', image: getSessionImg('headshot'), duration: '45 Minutes', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404headshot-session') },
-    { id: 'maternity', title: 'Maternity', price: 250, description: 'Documenting the beauty of motherhood.', image: getSessionImg('maternity'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404maternity-session') },
-    { id: 'newborn', title: 'Newborn', price: 300, description: 'Safe, warm, and gentle sessions for the newest additions.', image: getSessionImg('newborn'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404newborn-session') },
+    { id: 'portrait', title: 'Portrait', price: 225, description: 'Capture your essence with professional lighting and direction.', image: getSessionImg('portrait'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404portrait-session'), calendarId: 'KvztVUwlUSYo3EIOqSuR' },
+    { id: 'family', title: 'Family', price: 275, description: 'Timeless memories for the whole family in our spacious studio.', image: getSessionImg('family'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404family-session'), calendarId: 'qAl3TeqeHSmbM3Sisf1P' },
+    { id: 'couple', title: 'Couple', price: 250, description: 'Intimate and creative sessions for you and your partner.', image: getSessionImg('couple'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404couples-session'), calendarId: '919dkHA4q01rbGZ9Ykd0' },
+    { id: 'birthday', title: 'Birthday', price: 275, description: 'Celebrate another year with a fun, styled photoshoot.', image: getSessionImg('birthday'), duration: '1 Hour', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404birthday-session'), calendarId: 'm7sfjF4uitPwOiwgP6PU' },
+    { id: 'headshot', title: 'Headshots', price: 150, description: 'Professional branding and corporate headshots.', image: getSessionImg('headshot'), duration: '45 Minutes', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404headshot-session'), calendarId: 'b2ZsgRNDYp1fcqodoPZu' },
+    { id: 'maternity', title: 'Maternity', price: 250, description: 'Documenting the beauty of motherhood.', image: getSessionImg('maternity'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404maternity-session'), calendarId: 'GSWUXn108tS992TUjrrl' },
+    { id: 'newborn', title: 'Newborn', price: 300, description: 'Safe, warm, and gentle sessions for the newest additions.', image: getSessionImg('newborn'), duration: '1.5 Hours', photoCount: 8, galleryCount: 6, calendarUrl: bookingUrl('404newborn-session'), calendarId: 't0I0yxtvrHnTfBUDDT70' },
 ];
 
 // Best-fit review per session type shown in the gallery testimonial card
@@ -290,6 +303,12 @@ const SessionCalendarModal: React.FC<{
                                         <Camera size={18} />
                                         <span>{editCount(session)} retouched images included</span>
                                     </div>
+                                    {rulesFor(session)?.includedPeople != null && (
+                                        <div className="flex items-center gap-3 text-charcoal/70">
+                                            <Users size={18} />
+                                            <span>{rulesFor(session)!.includedPeople === 1 ? '1 person' : `Up to ${rulesFor(session)!.includedPeople} people`} included</span>
+                                        </div>
+                                    )}
                                     <div className="flex items-center gap-3 text-charcoal/70">
                                         <DollarSign size={18} />
                                         <span>Starting at <strong className="text-charcoal">${session.price} CAD</strong></span>
@@ -611,6 +630,7 @@ const PhotoshootPage: React.FC = () => {
                                                 `${editCount(selectedSession)} Retouched Images`,
                                                 `${STANDARD_PACKAGE.outfits} Outfit`,
                                                 `${STANDARD_PACKAGE.backdrops} Backdrop`,
+                                                ...(peopleText(selectedSession) ? [peopleText(selectedSession) as string] : []),
                                                 "Professional Lighting Setup",
                                                 "Online Private Gallery"
                                             ].map((feature, i) => (
@@ -624,9 +644,9 @@ const PhotoshootPage: React.FC = () => {
                                             <div className="pt-4 border-t border-charcoal/10 space-y-3">
                                                 <p className="text-xs uppercase tracking-widest text-charcoal/50">Add-ons</p>
                                                 <ul className="space-y-1.5">
-                                                    {SESSION_ADDONS.filter((a) => a.id !== 'person' && a.id !== 'pet').map((a) => (
+                                                    {addonsFor(selectedSession).map((a) => (
                                                         <li key={a.id} className="text-sm text-charcoal/80">
-                                                            {a.label} · +${a.price}{a.minutes > 0 ? ` · +${a.minutes} min` : ''}
+                                                            {addonLabel(a, selectedSession)} · +${a.price}{a.minutes > 0 ? ` · +${a.minutes} min` : ''}
                                                         </li>
                                                     ))}
                                                 </ul>

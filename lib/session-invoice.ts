@@ -47,10 +47,10 @@ export const SESSION_CALENDARS: Record<string, SessionOffer> = {
     KvztVUwlUSYo3EIOqSuR: photo('Portrait Session', 225, { includedPeople: 1, petsAllowed: true }),
     qAl3TeqeHSmbM3Sisf1P: photo('Family Session', 275, { includedPeople: 5, petsAllowed: true }),
     '919dkHA4q01rbGZ9Ykd0': photo('Couple Session', 250, { includedPeople: 2, petsAllowed: true }),
-    m7sfjF4uitPwOiwgP6PU: photo('Birthday Session', 275, { includedPeople: 3, petsAllowed: true }), // birthday person + 2 guests
+    m7sfjF4uitPwOiwgP6PU: photo('Birthday Session', 275, { includedPeople: 3, petsAllowed: true, peopleNote: 'the birthday person + 2 guests' }),
     b2ZsgRNDYp1fcqodoPZu: photo('Headshots', 150, { includedPeople: 1, petsAllowed: false }),
-    GSWUXn108tS992TUjrrl: photo('Maternity Session', 250, { includedPeople: 2, petsAllowed: true }), // + partner
-    t0I0yxtvrHnTfBUDDT70: photo('Newborn Session', 300, { includedPeople: 3, petsAllowed: true }), // baby + 2 parents; pets with care
+    GSWUXn108tS992TUjrrl: photo('Maternity Session', 250, { includedPeople: 2, petsAllowed: true, peopleNote: 'you + your partner' }),
+    t0I0yxtvrHnTfBUDDT70: photo('Newborn Session', 300, { includedPeople: 3, petsAllowed: true, peopleNote: 'baby + 2 parents' }), // pets with care
     // Retired Nov 30 2026 (Boudoir, Group scrapped; Product moves to the future Commercial section).
     // Kept so invoices for any existing booking on these calendars still price correctly.
     lcgpfiqtvp8m4FeoA2uX: photo('Group Session', 325),

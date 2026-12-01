@@ -101,3 +101,11 @@ test('DETAIL_FIELDS: 8 distinct keys, 20-char GHL ids', () => {
     assert.equal(new Set(entries.map(([, k]) => k)).size, 8);
     for (const [id] of entries) assert.match(id, /^[A-Za-z0-9]{20}$/);
 });
+
+test('includedPeopleText: same words on the site and in the detail email', async () => {
+    const { includedPeopleText } = await import('../lib/session-package.ts');
+    assert.equal(includedPeopleText({ includedPeople: 1, petsAllowed: false }), '1 person');
+    assert.equal(includedPeopleText({ includedPeople: 5, petsAllowed: true }), 'Up to 5 people');
+    assert.equal(includedPeopleText({ includedPeople: 3, petsAllowed: true, peopleNote: 'baby + 2 parents' }), 'Up to 3 people (baby + 2 parents)');
+    assert.equal(includedPeopleText({ includedPeople: null, petsAllowed: false }), null);
+});
