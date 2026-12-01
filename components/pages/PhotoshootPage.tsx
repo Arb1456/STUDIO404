@@ -535,6 +535,19 @@ const PhotoshootPage: React.FC = () => {
                                         </Reveal>
                                     </FocusGridItem>
                                 ))}
+                                {/* Fills the rest of the last row (7 standard + 2 holiday tiles = 9 in a 4-column grid). */}
+                                <Link
+                                        href="/contact"
+                                        className="group relative flex aspect-square lg:aspect-auto lg:col-span-3 overflow-hidden bg-charcoal p-4 md:p-8 flex-col justify-end"
+                                    >
+                                        <p className="text-cream/60 text-xs md:text-sm uppercase tracking-widest mb-2 md:mb-3">Something else in mind?</p>
+                                        <h3 className="text-cream font-serif text-xl md:text-4xl italic opacity-90 group-hover:translate-x-2 transition-transform duration-500">
+                                            Ask about something custom
+                                        </h3>
+                                        <p className="text-cream/80 text-sm mt-2 md:mt-3 group-hover:translate-x-2 transition-transform duration-500">
+                                            Tell us your idea &rarr;
+                                        </p>
+                                    </Link>
                             </div>
 
                             {/* Process Section */}
