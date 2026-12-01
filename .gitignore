@@ -68,3 +68,4 @@ PHOTOS-NEEDED-WEBSITE404.html
 # Local overview pages (client details, never commit)
 .overview/
 .playwright-mcp/
+.agent/
