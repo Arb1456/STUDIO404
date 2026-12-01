@@ -31,9 +31,16 @@ This repo is the Studio 404 website (Next.js, deployed on Vercel from `main`; da
 Don't do it here. Instead:
 
 1. Say in one line that this belongs to the Social Media folder.
-2. Write a handoff file in `~/Desktop/STUDIO404-Social Media/handoffs/` named `YYYY-MM-DD-<short-slug>.md` (format in that folder's `handoffs/README.md`): what André asked for in his words, every fact and ID gathered so far, relevant website facts (prices, dates, links from `lib/holiday.ts`), open questions, and what "done" looks like. Gather what's needed from this repo and memory first so the other session doesn't have to.
-3. Tell André: open `~/Desktop/STUDIO404-Social Media` in a new session and say **"pick up the handoff <file name>"**.
+2. Hand it off with the `agent-handoff` skill: write the file in `~/Desktop/STUDIO404-Social Media/handoffs/` named `YYYY-MM-DD-from-website-<short-slug>.md` (what André asked in his words, every fact and ID gathered so far, relevant website facts such as prices, dates and links from `lib/holiday.ts`, open questions, what "done" looks like), then register it with `agent handoff '<title>' --to social --file '<absolute path>' --session <tag>`. Gather what's needed from this repo and memory first so the social agent doesn't have to.
+3. Tell André in one line what was handed off and the file name. The social agent sees it in Notion at its next check-in.
 
 If a request is mixed (e.g. a price change on the site plus captions), do the website part here and hand off the social part. If website changes affect social content (prices, mini days, offer wording in `lib/holiday.ts`), write a handoff so captions, ads and emails get the same update.
 
-The shared to-do page (https://claude.ai/artifact/XVzJBArB44NMv3HUX2YWpa) tags Social Media folder items "Social folder".
+**Notion is the task list** (🤖 Agent Hub). The old To-Do artifact page was retired Dec 1 2026: don't update it.
+
+## Notion tasks (agent: website)
+- You are the **website** agent. Your work lives in Notion; the SessionStart line (`🗂 Notion [s:<tag>]: …`) shows what's waiting.
+- For any task work, use the `notion-tasks` skill; to pass work to another agent, use `agent-handoff`.
+- Never use the Notion MCP or scripts for tasks: only the `agent` commands.
+- Pass your session tag from the SessionStart line as `--session <tag>` on every `agent` command.
+- Want one of André's or another agent's tasks? Ask André first, then `claim --approved "<his words>"`.
