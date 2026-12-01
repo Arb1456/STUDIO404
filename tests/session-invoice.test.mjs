@@ -256,3 +256,11 @@ test('per-type photo rules (André, Nov 30 2026): people included + pets', async
     const bday = priceSessionExtras(d(3, false), SESSION_CALENDARS.m7sfjF4uitPwOiwgP6PU.rules);
     assert.equal(bday.items.length, 0); // birthday person + 2 guests included
 });
+
+test('photo sessions take a 30% deposit (André, Nov 30): $275 -> $82.50 like GHL charged Tinashe', () => {
+    for (const o of Object.values(SESSION_CALENDARS).filter((o) => o.kind === 'photo'))
+        assert.equal(o.deposit, Math.round(o.price * 30) / 100, o.name);
+    assert.equal(PORTRAIT.deposit, 67.5);
+    const birthday = Object.values(SESSION_CALENDARS).find((o) => o.name === 'Birthday Session');
+    assert.equal(birthday.deposit, 82.5);
+});

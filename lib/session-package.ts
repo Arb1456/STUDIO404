@@ -9,6 +9,15 @@
 
 export const STANDARD_PACKAGE = { edits: 8, outfits: 1, backdrops: 1 } as const;
 
+/** Standard photo sessions take a 30% deposit at booking (André, Nov 30 2026; GHL charges this, e.g. $82.50 on $275). */
+export const PHOTO_DEPOSIT_RATE = 0.3;
+export const photoDeposit = (price: number): number => Math.round(price * PHOTO_DEPOSIT_RATE * 100) / 100;
+/** "$75" or "$82.50" */
+export const formatDeposit = (price: number): string => {
+    const d = photoDeposit(price);
+    return Number.isInteger(d) ? `$${d}` : `$${d.toFixed(2)}`;
+};
+
 export type AddonId = 'person' | 'pet' | 'outfit' | 'backdrop' | 'pair' | 'album' | 'edits4';
 
 export interface SessionAddon {

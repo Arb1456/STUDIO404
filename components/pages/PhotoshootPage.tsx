@@ -10,7 +10,7 @@ import Footer from '@/components/layout/Footer';
 import { newEventId, trackBookingClick, trackLead } from '@/lib/tracking';
 import { openCalendar } from '@/lib/attribution';
 import { bookingUrl } from '@/lib/booking';
-import { STANDARD_PACKAGE, SESSION_ADDONS, includedPeopleText, type SessionTypeRules } from '@/lib/session-package';
+import { STANDARD_PACKAGE, SESSION_ADDONS, formatDeposit, includedPeopleText, type SessionTypeRules } from '@/lib/session-package';
 import { SESSION_CALENDARS } from '@/lib/session-invoice';
 import { isHolidaySeason, HOLIDAY_OFFERS, HOLIDAY_HERO_IMAGE, HOLIDAY_ROUTES } from '@/lib/holiday';
 
@@ -317,7 +317,7 @@ const SessionCalendarModal: React.FC<{
 
                                 <div className="bg-cream/50 rounded-lg p-3 mb-5">
                                     <p className="text-sm text-charcoal/70">
-                                        <strong className="text-charcoal">$50 deposit required</strong> to secure your booking
+                                        <strong className="text-charcoal">30% deposit ({formatDeposit(session.price)})</strong> to secure your booking
                                     </p>
                                     <p className="text-xs text-charcoal/50 mt-1">
                                         Add-ons and details confirmed after booking
@@ -688,7 +688,7 @@ const PhotoshootPage: React.FC = () => {
                                                 Reserve Your Session
                                             </Button>
                                             <p className="text-xs text-center mt-3 text-charcoal/50">
-                                                Secure your spot with a $50 deposit.
+                                                Secure your spot with a 30% deposit ({formatDeposit(selectedSession.price)}).
                                             </p>
                                         </div>
                                     </Reveal>

@@ -14,7 +14,7 @@
  *   invoice is ALWAYS a draft at the starting price for André to adjust and send.
  */
 
-import { DETAIL_FIELDS, parseCount, priceSessionExtras, type SessionDetails, type SessionTypeRules } from './session-package.ts';
+import { DETAIL_FIELDS, parseCount, photoDeposit, priceSessionExtras, type SessionDetails, type SessionTypeRules } from './session-package.ts';
 
 export type SessionKind = 'mini' | 'holiday' | 'photo';
 
@@ -37,7 +37,7 @@ export interface SessionOffer {
 const mini: SessionOffer = { kind: 'mini', name: 'Holiday Mini', price: 125, deposit: 50, includedPeople: 5, extraPersonFee: 15, petFee: 25, rules: { includedPeople: null, petsAllowed: false }, draftOnly: false };
 const holiday: SessionOffer = { kind: 'holiday', name: 'Full Holiday Session', price: 250, deposit: 75, includedPeople: 6, extraPersonFee: 15, petFee: 25, rules: { includedPeople: null, petsAllowed: false }, draftOnly: false };
 const photo = (name: string, price: number, rules: SessionTypeRules = { includedPeople: null, petsAllowed: false }): SessionOffer =>
-    ({ kind: 'photo', name, price, deposit: 50, includedPeople: null, extraPersonFee: 0, petFee: 0, rules, draftOnly: true });
+    ({ kind: 'photo', name, price, deposit: photoDeposit(price), includedPeople: null, extraPersonFee: 0, petFee: 0, rules, draftOnly: true });
 
 /** GHL calendar id -> offer. Prices match the site (PhotoshootPage, lib/holiday.ts). */
 export const SESSION_CALENDARS: Record<string, SessionOffer> = {
