@@ -37,6 +37,23 @@ function when(iso: string): string {
     return `${p.weekday} ${p.month} ${p.day} ${p.hour}:${p.minute} ${String(p.dayPeriod).toLowerCase()}`;
 }
 
+/** André's GHL user id. Session appointments assigned to anyone else are Andy's shoots: hands-off, no invoice expected. */
+export const ANDRE_USER_ID = '4Y0acd57977BsswSio0T';
+const SESSION_INVOICE_LOOKBACK = 120 * DAY;
+
+/** Unassigned (e.g. the mini calendar) or assigned to André -> the site invoices it. */
+export function expectsSessionInvoice(assignedUserId: string | null | undefined): boolean {
+    return !assignedUserId || assignedUserId === ANDRE_USER_ID;
+}
+
+export interface SessionInvoiceRef { status: string; issuedAt: string }
+export interface SessionRow {
+    appointmentId: string; contactId: string; name: string; start: string; createdAt: string; status: string; ledger: string;
+    /** The contact's invoices (any). One that is not void and issued within 120 days before the start (or after it) counts. */
+    invoices?: SessionInvoiceRef[];
+    assignedUserId?: string | null;
+}
+
 export function rentalInvoiceExpectations(facts: (RentalFacts & { invoiceLedger: string })[], _now: Date): Expectation[] {
     return facts.map((f) => {
         const due = f.online
@@ -47,22 +64,29 @@ export function rentalInvoiceExpectations(facts: (RentalFacts & { invoiceLedger:
             label: `${f.name}'s rental ${when(f.start)}`,
             dueAt: new Date(due).toISOString(),
             startsAt: f.start,
-            done: ledgerHas(f.invoiceLedger ?? '', f.appointmentId),
+            // Done if the auto-invoice ledger has it, or any non-void invoice is matched to this rental (e.g. made by hand).
+            done: ledgerHas(f.invoiceLedger ?? '', f.appointmentId) || (f.invoices ?? []).some((i) => i.status !== 'void'),
             cancelled: isDead(f.status),
         };
     });
 }
 
-export function sessionInvoiceExpectations(
-    appts: { appointmentId: string; contactId: string; name: string; start: string; createdAt: string; status: string; ledger: string }[],
-    _now: Date,
-): Expectation[] {
-    return appts.map((a) => ({
+function sessionInvoiced(a: SessionRow): boolean {
+    const from = new Date(a.start).getTime() - SESSION_INVOICE_LOOKBACK;
+    return (a.invoices ?? []).some((i) => {
+        if (i.status === 'void') return false;
+        const t = new Date(i.issuedAt).getTime();
+        return !Number.isNaN(t) && t >= from;
+    });
+}
+
+export function sessionInvoiceExpectations(appts: SessionRow[], _now: Date): Expectation[] {
+    return appts.filter((a) => expectsSessionInvoice(a.assignedUserId)).map((a) => ({
         key: `session-invoice:${a.appointmentId}`,
         label: `${a.name}'s session ${when(a.start)}`,
         dueAt: new Date(Math.max(new Date(a.start).getTime() - 7 * DAY, new Date(a.createdAt).getTime()) + GRACE).toISOString(),
         startsAt: a.start,
-        done: ledgerHas(a.ledger ?? '', a.appointmentId),
+        done: ledgerHas(a.ledger ?? '', a.appointmentId) || sessionInvoiced(a),
         cancelled: isDead(a.status),
     }));
 }
@@ -117,13 +141,50 @@ export function selectAlerts(problems: Problem[], state: AlertState, now: Date, 
     return { send, state: next };
 }
 
-export function heartbeatProblem(last: Heartbeat | null, now: Date, rentalWithin24h: boolean): Problem | null {
-    if (last && now.getTime() - new Date(last.at).getTime() <= STALE_AFTER) return null;
+/** A stored heartbeat is usable only if it has a parseable string `at`; anything else counts as "never reported". */
+function validHeartbeatAt(last: unknown): number | null {
+    if (!last || typeof last !== 'object') return null;
+    const at = (last as { at?: unknown }).at;
+    if (typeof at !== 'string' || !at) return null;
+    const t = new Date(at).getTime();
+    return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * Stale/missing heartbeat. "Never reported" (no valid stored heartbeat, e.g. the first run) is email only, never SMS.
+ * The hourly route passes rentalWithin24h=false (email only): live outages are the GitHub Action's and the morning check's job.
+ */
+export function heartbeatProblem(last: unknown, now: Date, rentalWithin24h: boolean): Problem | null {
+    const at = validHeartbeatAt(last);
+    if (at !== null && now.getTime() - at <= STALE_AFTER) return null;
     return {
         key: 'heartbeat-stale',
-        message: last
-            ? `The invoice check has not run since ${when(last.at)}. Invoices are not being watched.`
+        message: at !== null
+            ? `The invoice check has not run since ${when(new Date(at).toISOString())}. Invoices are not being watched.`
             : 'The invoice check has never reported in. Invoices are not being watched.',
-        channel: rentalWithin24h ? 'sms' : 'email',
+        channel: at !== null && rentalWithin24h ? 'sms' : 'email',
+    };
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const issues = (n: number) => `${n} issue${n === 1 ? '' : 's'}`;
+
+/** One email for every new email problem and one SMS for every new sms problem (null when there are none). */
+export function digestAlerts(send: Problem[]): {
+    email: { subject: string; html: string; keys: string[] } | null;
+    sms: { text: string; keys: string[] } | null;
+} {
+    const em = send.filter((p) => p.channel === 'email');
+    const sm = send.filter((p) => p.channel === 'sms');
+    return {
+        email: em.length ? {
+            subject: `Studio 404 website check: ${issues(em.length)}`,
+            html: `<ul>${em.map((p) => `<li>${escapeHtml(p.message)}</li>`).join('')}</ul>`,
+            keys: em.map((p) => p.key),
+        } : null,
+        sms: sm.length ? {
+            text: `Studio 404 check (${issues(sm.length)}): ${sm.map((p) => p.message).join(' ')}`,
+            keys: sm.map((p) => p.key),
+        } : null,
     };
 }

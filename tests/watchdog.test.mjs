@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     rentalInvoiceExpectations, sessionInvoiceExpectations, findProblems, selectAlerts, heartbeatProblem,
+    digestAlerts, expectsSessionInvoice, ANDRE_USER_ID,
 } from '../lib/watchdog.ts';
 
 const MIN = 60_000, HOUR = 3600_000, DAY = 24 * HOUR;
@@ -163,4 +164,71 @@ test('selectAlerts: keepMissing keeps stored keys whose problem is absent (parti
     assert.deepEqual(kept.send, []);
     assert.deepEqual(kept.state, state);
     assert.deepEqual(selectAlerts([], state, now, { keepMissing: false }).state, {});
+});
+
+test('heartbeat without a valid at counts as never reported: email only, no crash', () => {
+    const now = new Date('2026-12-13T20:00:00Z');
+    for (const bad of [{}, { at: 42 }, { at: 'not a date' }, { at: '' }, 'x', 7, null, undefined]) {
+        const p = heartbeatProblem(bad, now, true);
+        assert.notEqual(p, null);
+        assert.equal(p.key, 'heartbeat-stale');
+        assert.equal(p.channel, 'email', JSON.stringify(bad));
+        assert.match(p.message, /never reported/);
+    }
+});
+
+test('rental with a non-void matched invoice is done even without the ledger', () => {
+    const now = new Date('2026-12-13T20:31:00Z');
+    const withInv = rental({ invoices: [{ kind: 'deposit', status: 'draft' }] });
+    assert.equal(findProblems(rentalInvoiceExpectations([withInv], now), hb(), now).length, 0);
+    const onlyVoid = rental({ invoices: [{ kind: 'full', status: 'void' }] });
+    assert.equal(findProblems(rentalInvoiceExpectations([onlyVoid], now), hb(), now).length, 1);
+});
+
+test('session with a recent non-void invoice for the contact is done', () => {
+    const now = new Date('2026-12-13T20:31:00Z');
+    const a = { appointmentId: 'S1', contactId: 'C', name: 'Bob', start: '2026-12-20T20:00:00Z', createdAt: '2026-12-01T00:00:00Z', status: 'confirmed', ledger: '' };
+    const p = (invoices) => findProblems(sessionInvoiceExpectations([{ ...a, invoices }], now), hb(), now).length;
+    assert.equal(p([{ status: 'sent', issuedAt: '2026-12-01T05:00:00Z' }]), 0);
+    assert.equal(p([{ status: 'draft', issuedAt: '2026-12-21T05:00:00Z' }]), 0, 'issued after the start counts');
+    assert.equal(p([{ status: 'paid', issuedAt: '2026-08-01T05:00:00Z' }]), 1, 'older than 120 days does not count');
+    assert.equal(p([{ status: 'void', issuedAt: '2026-12-01T05:00:00Z' }]), 1, 'void does not count');
+    assert.equal(p([{ status: 'sent', issuedAt: 'garbage' }]), 1, 'unknown issue date does not count');
+    assert.equal(p([]), 1);
+});
+
+test("Andy's shoots (assigned to another user) expect no invoice", () => {
+    const now = new Date('2026-12-13T20:31:00Z');
+    const a = { appointmentId: 'S1', contactId: 'C', name: 'Bob', start: '2026-12-20T20:00:00Z', createdAt: '2026-12-01T00:00:00Z', status: 'confirmed', ledger: '' };
+    assert.equal(expectsSessionInvoice(undefined), true);
+    assert.equal(expectsSessionInvoice(null), true);
+    assert.equal(expectsSessionInvoice(''), true);
+    assert.equal(expectsSessionInvoice(ANDRE_USER_ID), true);
+    assert.equal(expectsSessionInvoice('someoneElse'), false);
+    assert.equal(sessionInvoiceExpectations([{ ...a, assignedUserId: 'someoneElse' }], now).length, 0);
+    assert.equal(sessionInvoiceExpectations([{ ...a, assignedUserId: ANDRE_USER_ID }], now).length, 1);
+    assert.equal(sessionInvoiceExpectations([a], now).length, 1);
+});
+
+test('digest: one email for all email problems, one sms for all sms problems', () => {
+    const send = [
+        { key: 'a', message: 'A <b>', channel: 'email' },
+        { key: 'b', message: 'B', channel: 'email' },
+        { key: 'c', message: 'C', channel: 'sms' },
+        { key: 'd', message: 'D', channel: 'sms' },
+    ];
+    const d = digestAlerts(send);
+    assert.equal(d.email.subject, 'Studio 404 website check: 2 issues');
+    assert.deepEqual(d.email.keys, ['a', 'b']);
+    assert.match(d.email.html, /A &lt;b&gt;/);
+    assert.match(d.email.html, /B/);
+    assert.deepEqual(d.sms.keys, ['c', 'd']);
+    assert.match(d.sms.text, /C/);
+    assert.match(d.sms.text, /D/);
+    const one = digestAlerts([send[0]]);
+    assert.equal(one.email.subject, 'Studio 404 website check: 1 issue');
+    assert.equal(one.sms, null);
+    const none = digestAlerts([]);
+    assert.equal(none.email, null);
+    assert.equal(none.sms, null);
 });

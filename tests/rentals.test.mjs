@@ -2,7 +2,7 @@
 // Pure rules for the Rentals board (lib/rentals.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STAGES, deriveChecklist, stageFor, isSameDayBooking, reviewSendAt, planCardActions } from '../lib/rentals.ts';
+import { STAGES, deriveChecklist, stageFor, isSameDayBooking, reviewSendAt, planCardActions, limitCreates } from '../lib/rentals.ts';
 
 const facts = (o = {}) => ({
     appointmentId: 'apptA', contactId: 'contact1', name: 'Test Renter',
@@ -157,4 +157,39 @@ test('void invoice is ignored', () => {
     const c = deriveChecklist(f);
     assert.equal(c.deposit, 'Due');
     assert.equal(c.remainder, 'None yet');
+});
+
+test('unknown contract status never changes an existing card contract field', () => {
+    const card = { id: 'c1', appointmentId: 'apptA', stage: 'Ready', start: '2026-12-10T15:00:00Z',
+        fields: { bookedVia: 'By hand', contract: 'Signed', deposit: 'Paid', remainder: 'None yet' } };
+    const f = facts({ contractSigned: null, invoices: [{ kind: 'deposit', status: 'paid' }] });
+    const acts = planCardActions([f], [card], before);
+    assert.ok(acts.every((a) => !(a.fields && 'contract' in a.fields)), JSON.stringify(acts));
+    // Known status still updates it.
+    const g = facts({ contractSigned: false, invoices: [{ kind: 'deposit', status: 'paid' }] });
+    const acts2 = planCardActions([g], [card], before);
+    assert.equal(acts2[0].fields.contract, 'Not sent');
+});
+
+const creates = (n) => Array.from({ length: n }, (_, i) => ({ kind: 'create', appointmentId: `a${i}`, stage: 'Booked', fields: {} }));
+const upd = { kind: 'update', cardId: 'c1', stage: 'Ready' };
+
+test('create breaker: hourly run with more than 5 creates creates nothing', () => {
+    const r = limitCreates([...creates(6), upd], { backfill: false });
+    assert.equal(r.tripped, true);
+    assert.equal(r.blocked, 6);
+    assert.deepEqual(r.actions, [upd]);
+    const ok = limitCreates([...creates(5), upd], { backfill: false });
+    assert.equal(ok.tripped, false);
+    assert.equal(ok.blocked, 0);
+    assert.equal(ok.actions.length, 6);
+});
+
+test('create breaker: backfill (?from) allows creates up to 80', () => {
+    const r = limitCreates([...creates(85), upd], { backfill: true });
+    assert.equal(r.tripped, false);
+    assert.equal(r.blocked, 5);
+    assert.equal(r.actions.filter((a) => a.kind === 'create').length, 80);
+    assert.ok(r.actions.includes(upd));
+    assert.equal(limitCreates(creates(30), { backfill: true }).blocked, 0);
 });

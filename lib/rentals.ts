@@ -119,6 +119,8 @@ export function planCardActions(facts: RentalFacts[], cards: CardState[], now: D
         }
         const changed: Partial<Checklist & { start: string }> = {};
         for (const k of Object.keys(c) as (keyof Checklist)[]) {
+            // Signed documents could not be read this run: keep whatever the card says (never downgrade Signed).
+            if (k === 'contract' && f.contractSigned === null) continue;
             if (card.fields[k] !== c[k]) (changed as Record<string, string>)[k] = c[k];
         }
         if (card.start !== f.start) changed.start = f.start;
@@ -134,4 +136,25 @@ export function planCardActions(facts: RentalFacts[], cards: CardState[], now: D
         }
     }
     return actions;
+}
+
+/** Hourly runs may create at most this many cards; more means something is off (e.g. the cards read came back short). */
+export const HOURLY_CREATE_LIMIT = 5;
+/** A ?from backfill run may create at most this many cards. */
+export const BACKFILL_CREATE_LIMIT = 80;
+
+/**
+ * Create circuit breaker. Hourly run (no ?from): more than 5 planned creates -> create none (tripped).
+ * Backfill run (?from): creates allowed, capped at 80 (the rest are blocked and picked up by another run).
+ * Updates always pass through.
+ */
+export function limitCreates(actions: CardAction[], opts: { backfill: boolean }): { actions: CardAction[]; blocked: number; tripped: boolean } {
+    const creates = actions.filter((a) => a.kind === 'create');
+    const others = actions.filter((a) => a.kind !== 'create');
+    if (!opts.backfill) {
+        if (creates.length > HOURLY_CREATE_LIMIT) return { actions: others, blocked: creates.length, tripped: true };
+        return { actions, blocked: 0, tripped: false };
+    }
+    const allowed = creates.slice(0, BACKFILL_CREATE_LIMIT);
+    return { actions: [...allowed, ...others], blocked: creates.length - allowed.length, tripped: false };
 }
