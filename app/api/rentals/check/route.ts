@@ -396,7 +396,7 @@ export async function GET(req: Request) {
         const hb = heartbeatProblem(lastHeartbeat, now, rentalSoon);
         if (hb) problems.push(hb);
     }
-    const selected = selectAlerts(problems, alertState, now, { keepMissing: partial });
+    const selected = selectAlerts(problems, alertState, now, { keepMissing: partial || fatal });
     const send = stateReadOk ? selected.send : []; // can't dedupe without the stored state: stay quiet this run
     const state = selected.state;
 
