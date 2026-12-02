@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     rentalInvoiceExpectations, sessionInvoiceExpectations, findProblems, selectAlerts, heartbeatProblem,
-    digestAlerts, expectsSessionInvoice, ANDRE_USER_ID,
+    digestAlerts, expectsSessionInvoice, ANDRE_USER_ID, HANDS_OFF_CONTACT_IDS, hasHeartbeat,
 } from '../lib/watchdog.ts';
 
 const MIN = 60_000, HOUR = 3600_000, DAY = 24 * HOUR;
@@ -231,4 +231,18 @@ test('digest: one email for all email problems, one sms for all sms problems', (
     const none = digestAlerts([]);
     assert.equal(none.email, null);
     assert.equal(none.sms, null);
+});
+
+test("hands-off clients (Andy's, booked under André) expect no invoice", () => {
+    const now = new Date('2026-12-13T20:31:00Z');
+    const a = { appointmentId: 'S9', contactId: [...HANDS_OFF_CONTACT_IDS][0], name: 'James', start: '2026-12-20T20:00:00Z', createdAt: '2026-12-01T00:00:00Z', status: 'new', ledger: '', assignedUserId: ANDRE_USER_ID };
+    assert.equal(sessionInvoiceExpectations([a], now).length, 0);
+    assert.equal(sessionInvoiceExpectations([{ ...a, contactId: 'someoneElse' }], now).length, 1);
+});
+
+test('first run has no heartbeat to be stale against', () => {
+    assert.equal(hasHeartbeat(null), false);
+    assert.equal(hasHeartbeat({}), false);
+    assert.equal(hasHeartbeat({ at: 'garbage' }), false);
+    assert.equal(hasHeartbeat({ at: '2026-12-01T20:00:00Z', ok: true }), true);
 });

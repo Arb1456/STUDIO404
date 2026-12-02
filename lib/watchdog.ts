@@ -41,6 +41,13 @@ function when(iso: string): string {
 export const ANDRE_USER_ID = '4Y0acd57977BsswSio0T';
 const SESSION_INVOICE_LOOKBACK = 120 * DAY;
 
+/**
+ * Clients whose shoots Andy runs (hands-off: no invoice expected, no alerts). Andy books from the GHL
+ * mobile app under André's user, so the assignee alone can't tell. Add a contact id here when André
+ * says a booking is Andy's. James Paul (Dec 6 2026 family shoot).
+ */
+export const HANDS_OFF_CONTACT_IDS: ReadonlySet<string> = new Set(['k22me2OEnVlAv0SZTv4w']);
+
 /** Unassigned (e.g. the mini calendar) or assigned to André -> the site invoices it. */
 export function expectsSessionInvoice(assignedUserId: string | null | undefined): boolean {
     return !assignedUserId || assignedUserId === ANDRE_USER_ID;
@@ -81,7 +88,7 @@ function sessionInvoiced(a: SessionRow): boolean {
 }
 
 export function sessionInvoiceExpectations(appts: SessionRow[], _now: Date): Expectation[] {
-    return appts.filter((a) => expectsSessionInvoice(a.assignedUserId)).map((a) => ({
+    return appts.filter((a) => expectsSessionInvoice(a.assignedUserId) && !HANDS_OFF_CONTACT_IDS.has(a.contactId)).map((a) => ({
         key: `session-invoice:${a.appointmentId}`,
         label: `${a.name}'s session ${when(a.start)}`,
         dueAt: new Date(Math.max(new Date(a.start).getTime() - 7 * DAY, new Date(a.createdAt).getTime()) + GRACE).toISOString(),
@@ -139,6 +146,11 @@ export function selectAlerts(problems: Problem[], state: AlertState, now: Date, 
         next[p.key] = `${prev ? prev.at : now.toISOString()}|${p.channel}`;
     }
     return { send, state: next };
+}
+
+/** True when a previous run left a usable heartbeat (false on the very first run). */
+export function hasHeartbeat(last: unknown): boolean {
+    return validHeartbeatAt(last) !== null;
 }
 
 /** A stored heartbeat is usable only if it has a parseable string `at`; anything else counts as "never reported". */

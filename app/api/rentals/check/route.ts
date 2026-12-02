@@ -12,7 +12,7 @@ import {
     type CardAction, type CardState, type Checklist, type RentalFacts, type RentalInvoice, type Stage,
 } from '@/lib/rentals';
 import {
-    digestAlerts, findProblems, heartbeatProblem, rentalInvoiceExpectations, selectAlerts, sessionInvoiceExpectations,
+    digestAlerts, findProblems, hasHeartbeat, heartbeatProblem, rentalInvoiceExpectations, selectAlerts, sessionInvoiceExpectations,
     type AlertState, type Expectation, type Heartbeat, type Problem, type SessionRow,
 } from '@/lib/watchdog';
 
@@ -469,7 +469,8 @@ export async function GET(req: Request) {
         problems.push(...extraProblems);
         if (configured) {
             // Email only: live outages are alerted by the GitHub Action and the morning check.
-            const hb = heartbeatProblem(lastHeartbeat, now, false);
+            // No previous heartbeat = this is the first run: nothing to be stale against.
+            const hb = hasHeartbeat(lastHeartbeat) ? heartbeatProblem(lastHeartbeat, now, false) : null;
             if (hb) problems.push(hb);
         }
         const selected = selectAlerts(problems, alertState, now, { keepMissing: partial || fatal });
