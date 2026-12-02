@@ -18,7 +18,13 @@ const STATE_TTL = 7 * DAY;
 export interface Expectation { key: string; label: string; dueAt: string; startsAt: string; done: boolean; cancelled: boolean }
 export interface Problem { key: string; message: string; channel: 'email' | 'sms' }
 export interface Heartbeat { at: string; ok: boolean; partial: boolean; mode: string; counts: Record<string, number>; errors: string[] }
-export type AlertState = Record<string, string>; // problem key -> ISO first alerted
+/** problem key -> "<ISO first alerted>|<channel last sent>" (a bare ISO means email). */
+export type AlertState = Record<string, string>;
+
+function parseState(v: string): { at: string; channel: 'email' | 'sms' } {
+    const [at, ch] = v.split('|');
+    return { at, channel: ch === 'sms' ? 'sms' : 'email' };
+}
 
 const isDead = (status: string) => status === 'cancelled' || status === 'invalid';
 
@@ -34,7 +40,7 @@ function when(iso: string): string {
 export function rentalInvoiceExpectations(facts: (RentalFacts & { invoiceLedger: string })[], _now: Date): Expectation[] {
     return facts.map((f) => {
         const due = f.online
-            ? new Date(f.start).getTime() - 7 * DAY + GRACE
+            ? Math.max(new Date(f.start).getTime() - 7 * DAY, new Date(f.createdAt).getTime()) + GRACE
             : new Date(f.createdAt).getTime() + GRACE;
         return {
             key: `rental-invoice:${f.appointmentId}`,
@@ -48,13 +54,13 @@ export function rentalInvoiceExpectations(facts: (RentalFacts & { invoiceLedger:
 }
 
 export function sessionInvoiceExpectations(
-    appts: { appointmentId: string; contactId: string; name: string; start: string; status: string; ledger: string }[],
+    appts: { appointmentId: string; contactId: string; name: string; start: string; createdAt: string; status: string; ledger: string }[],
     _now: Date,
 ): Expectation[] {
     return appts.map((a) => ({
         key: `session-invoice:${a.appointmentId}`,
         label: `${a.name}'s session ${when(a.start)}`,
-        dueAt: new Date(new Date(a.start).getTime() - 7 * DAY + GRACE).toISOString(),
+        dueAt: new Date(Math.max(new Date(a.start).getTime() - 7 * DAY, new Date(a.createdAt).getTime()) + GRACE).toISOString(),
         startsAt: a.start,
         done: ledgerHas(a.ledger ?? '', a.appointmentId),
         cancelled: isDead(a.status),
@@ -67,11 +73,19 @@ export function findProblems(exp: Expectation[], run: Heartbeat, now: Date): Pro
     for (const e of exp) {
         if (e.cancelled || e.done) continue;
         if (new Date(e.dueAt).getTime() > t) continue;
-        const soon = new Date(e.startsAt).getTime() - t <= SMS_WITHIN;
+        const untilStart = new Date(e.startsAt).getTime() - t;
+        const soon = untilStart > 0 && untilStart <= SMS_WITHIN;
         out.push({
             key: e.key,
             message: `No invoice yet for ${e.label} (due by ${when(e.dueAt)}).`,
             channel: soon ? 'sms' : 'email',
+        });
+    }
+    if (!run.ok && !run.partial) {
+        out.push({
+            key: `run-failed:${torontoDate(now)}`,
+            message: `The invoice check failed this run (${run.errors.slice(0, 3).join('; ') || 'unknown error'}). Invoices were not checked.`,
+            channel: 'email',
         });
     }
     if (run.partial) {
@@ -85,18 +99,19 @@ export function findProblems(exp: Expectation[], run: Heartbeat, now: Date): Pro
 }
 
 export function selectAlerts(problems: Problem[], state: AlertState, now: Date): { send: Problem[]; state: AlertState } {
-    const live = new Set(problems.map((p) => p.key));
+    const byKey = new Map(problems.map((p) => [p.key, p]));
     const next: AlertState = {};
-    for (const [k, at] of Object.entries(state)) {
-        if (!live.has(k)) continue; // fixed: drop so a recurrence alerts again
-        if (now.getTime() - new Date(at).getTime() > STATE_TTL) continue; // pruned: may re-alert
-        next[k] = at;
+    for (const [k, v] of Object.entries(state)) {
+        if (!byKey.has(k)) continue; // fixed: drop so a recurrence alerts again
+        if (now.getTime() - new Date(parseState(v).at).getTime() > STATE_TTL) continue; // pruned: may re-alert
+        next[k] = v;
     }
     const send: Problem[] = [];
     for (const p of problems) {
-        if (next[p.key]) continue;
+        const prev = next[p.key] ? parseState(next[p.key]) : null;
+        if (prev && !(prev.channel === 'email' && p.channel === 'sms')) continue; // same or lower channel
         send.push(p);
-        next[p.key] = now.toISOString();
+        next[p.key] = `${prev ? prev.at : now.toISOString()}|${p.channel}`;
     }
     return { send, state: next };
 }

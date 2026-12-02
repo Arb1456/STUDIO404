@@ -54,7 +54,7 @@ test('cancelled rentals are not expected to have invoices', () => {
 
 test('session invoice expectations', () => {
     const now = new Date('2026-12-13T20:31:00Z');
-    const a = { appointmentId: 'S1', contactId: 'C', name: 'Bob', start: '2026-12-20T20:00:00Z', status: 'confirmed', ledger: '' };
+    const a = { appointmentId: 'S1', contactId: 'C', name: 'Bob', start: '2026-12-20T20:00:00Z', createdAt: '2026-12-01T00:00:00Z', status: 'confirmed', ledger: '' };
     const p = findProblems(sessionInvoiceExpectations([a], now), hb(), now);
     assert.equal(p.length, 1);
     assert.equal(p[0].key, 'session-invoice:S1');
@@ -75,6 +75,7 @@ test('alert once', () => {
     const probs = [{ key: 'k1', message: 'm', channel: 'email' }];
     const first = selectAlerts(probs, {}, now);
     assert.equal(first.send.length, 1);
+    assert.match(first.state.k1, /\|email$/);
     const second = selectAlerts(probs, first.state, new Date(now.getTime() + HOUR));
     assert.equal(second.send.length, 0);
 });
@@ -94,7 +95,7 @@ test('old state entries are pruned after 7 days', () => {
     const state = { k1: new Date(now.getTime() - 8 * DAY).toISOString() };
     const r = selectAlerts(probs, state, now);
     assert.equal(r.send.length, 1);
-    assert.equal(r.state.k1, now.toISOString());
+    assert.equal(r.state.k1, now.toISOString() + '|email');
 });
 
 test('stale heartbeat', () => {
@@ -106,4 +107,51 @@ test('stale heartbeat', () => {
     assert.equal(heartbeatProblem(last, now, false).channel, 'email');
     assert.equal(heartbeatProblem(hb({ at: new Date(now.getTime() - 30 * MIN).toISOString() }), now, true), null);
     assert.notEqual(heartbeatProblem(null, now, false), null);
+});
+
+test('late online rental is not flagged before the webhook can invoice it', () => {
+    const created = new Date('2026-12-18T15:00:00Z');
+    const f = rental({ createdAt: created.toISOString() }); // start Dec 20, booked 2 days before
+    let now = new Date(created.getTime() + 10 * MIN);
+    assert.equal(findProblems(rentalInvoiceExpectations([f], now), hb(), now).length, 0);
+    now = new Date(created.getTime() + 31 * MIN);
+    assert.equal(findProblems(rentalInvoiceExpectations([f], now), hb(), now).length, 1);
+});
+
+test('late session is not flagged before the webhook can invoice it', () => {
+    const created = new Date('2026-12-18T15:00:00Z');
+    const a = { appointmentId: 'S2', contactId: 'C', name: 'Bob', start: '2026-12-20T20:00:00Z', createdAt: created.toISOString(), status: 'confirmed', ledger: '' };
+    let now = new Date(created.getTime() + 10 * MIN);
+    assert.equal(findProblems(sessionInvoiceExpectations([a], now), hb(), now).length, 0);
+    now = new Date(created.getTime() + 31 * MIN);
+    assert.equal(findProblems(sessionInvoiceExpectations([a], now), hb(), now).length, 1);
+});
+
+test('email escalates to sms once, then stays quiet', () => {
+    const mk = (channel) => [{ key: 'rental-invoice:A1', message: 'm', channel }];
+    const r1 = selectAlerts(mk('email'), {}, new Date('2026-12-13T20:00:00Z'));
+    assert.equal(r1.send.length, 1);
+    const r2 = selectAlerts(mk('sms'), r1.state, new Date('2026-12-18T20:00:00Z'));
+    assert.equal(r2.send.length, 1);
+    assert.equal(r2.send[0].channel, 'sms');
+    const r3 = selectAlerts(mk('sms'), r2.state, new Date('2026-12-18T21:00:00Z'));
+    assert.equal(r3.send.length, 0);
+    const r4 = selectAlerts(mk('email'), r2.state, new Date('2026-12-18T22:00:00Z'));
+    assert.equal(r4.send.length, 0);
+});
+
+test('already-started rental with no invoice stays email', () => {
+    const now = new Date('2026-12-20T21:00:00Z'); // after start
+    const p = findProblems(rentalInvoiceExpectations([rental()], now), hb(), now);
+    assert.equal(p.length, 1);
+    assert.equal(p[0].channel, 'email');
+});
+
+test('failed run (ok false, not partial) is one email problem', () => {
+    const now = new Date('2026-12-13T20:31:00Z');
+    const p = findProblems([], hb({ ok: false, errors: ['boom'] }), now);
+    assert.equal(p.length, 1);
+    assert.equal(p[0].key, 'run-failed:2026-12-13');
+    assert.equal(p[0].channel, 'email');
+    assert.equal(findProblems([], hb({ ok: false, partial: true }), now).length, 1);
 });
