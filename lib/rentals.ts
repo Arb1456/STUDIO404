@@ -38,7 +38,8 @@ export function deriveChecklist(f: RentalFacts): Checklist {
     const deposit: Checklist['deposit'] = depositPaid ? 'Paid' : full ? 'Not needed' : 'Due';
 
     const rem = live.filter((i) => i.kind === 'remainder' || i.kind === 'full');
-    const pick = rem.find((i) => i.status === 'paid') ?? rem[0];
+    const rank: Record<string, number> = { paid: 4, overdue: 3, sent: 2, draft: 1 };
+    const pick = [...rem].sort((a, b) => (rank[b.status] ?? 0) - (rank[a.status] ?? 0))[0];
     const remainder: Checklist['remainder'] = !pick ? 'None yet'
         : pick.status === 'paid' ? 'Paid'
         : pick.status === 'sent' ? 'Sent'
@@ -54,8 +55,11 @@ export function deriveChecklist(f: RentalFacts): Checklist {
     return { bookedVia: f.online ? 'Online' : 'By hand', contract, deposit, remainder };
 }
 
+/** Cancelled, or invalid (deposit never completed). */
+const isDead = (f: RentalFacts) => f.status === 'cancelled' || f.status === 'invalid';
+
 export function stageFor(f: RentalFacts, c: Checklist, now: Date): Stage {
-    if (f.status === 'cancelled') return 'Cancelled / Lost';
+    if (isDead(f)) return 'Cancelled / Lost';
     const t = now.getTime();
     if (t < new Date(f.start).getTime()) {
         return c.contract === 'Signed' && (c.deposit === 'Paid' || c.deposit === 'Not needed') ? 'Ready' : 'Booked';
@@ -109,6 +113,7 @@ export function planCardActions(facts: RentalFacts[], cards: CardState[], now: D
         const target = stageFor(f, c, now);
         const card = byAppt.get(f.appointmentId);
         if (!card) {
+            if (isDead(f)) continue;
             actions.push({ kind: 'create', appointmentId: f.appointmentId, stage: target, fields: { ...c, start: f.start } });
             continue;
         }

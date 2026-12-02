@@ -123,3 +123,38 @@ test('same-day booking', () => {
     assert.equal(isSameDayBooking(facts()), false);
     assert.ok(STAGES.includes('Complete'));
 });
+
+test('review time in summer (EDT)', () => {
+    assert.equal(reviewSendAt('2026-07-10T20:00:00Z'), '2026-07-11T00:00:00.000Z');
+    assert.equal(reviewSendAt('2026-07-10T20:30:00Z'), '2026-07-11T14:00:00.000Z');
+});
+
+test('cancelled or invalid with no card gives no action', () => {
+    assert.deepEqual(planCardActions([facts({ status: 'cancelled' })], [], before), []);
+    assert.deepEqual(planCardActions([facts({ status: 'invalid' })], [], before), []);
+});
+
+test('invalid with a card goes to Cancelled / Lost', () => {
+    const f = facts({ status: 'invalid' });
+    const acts = planCardActions([f], [{ id: 'c', appointmentId: 'apptA', stage: 'Booked', start: f.start, fields: { ...deriveChecklist(f) } }], before);
+    assert.equal(acts[0].stage, 'Cancelled / Lost');
+});
+
+test('unpaid remainders pick by severity', () => {
+    const f = facts({ invoices: [{ kind: 'remainder', status: 'draft' }, { kind: 'remainder', status: 'overdue' }] });
+    assert.equal(deriveChecklist(f).remainder, 'Overdue');
+    const g = facts({ invoices: [{ kind: 'remainder', status: 'overdue' }, { kind: 'remainder', status: 'sent' }, { kind: 'remainder', status: 'draft' }] });
+    assert.equal(deriveChecklist(g).remainder, 'Overdue');
+});
+
+test('paid full invoice after end + 24h is Complete', () => {
+    const f = facts({ invoices: [{ kind: 'full', status: 'paid' }] });
+    assert.equal(stageFor(f, deriveChecklist(f), new Date('2026-12-12T19:00:00Z')), 'Complete');
+});
+
+test('void invoice is ignored', () => {
+    const f = facts({ invoices: [{ kind: 'full', status: 'void' }, { kind: 'remainder', status: 'void' }] });
+    const c = deriveChecklist(f);
+    assert.equal(c.deposit, 'Due');
+    assert.equal(c.remainder, 'None yet');
+});
