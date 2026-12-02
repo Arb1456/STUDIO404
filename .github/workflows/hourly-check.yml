@@ -1,0 +1,64 @@
+name: Hourly website check
+
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+    inputs:
+      bad_key:
+        description: 'Send a deliberately wrong key (tests the failure alert)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call /api/rentals/check
+        id: check
+        env:
+          RENTALS_CHECK_KEY: ${{ secrets.RENTALS_CHECK_KEY }}
+          BAD_KEY: ${{ inputs.bad_key }}
+        run: |
+          KEY="$RENTALS_CHECK_KEY"
+          if [ "$BAD_KEY" = "true" ]; then KEY="deliberately-wrong-key"; fi
+          CODE=$(curl --max-time 90 -sS -o out.json -w '%{http_code}' \
+            "https://www.thestudio404.ca/api/rentals/check?key=${KEY}") || CODE="000"
+          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "HTTP ${CODE}"
+          if [ "$CODE" != "200" ]; then
+            echo "Check failed (HTTP ${CODE})."
+            exit 1
+          fi
+          # 200 with configured:false is fine (pipeline may not exist yet).
+          jq -c '{mode, configured}' out.json 2>/dev/null || echo "(response not JSON)"
+
+      - name: Alert André (SMS + email)
+        if: failure()
+        env:
+          GHL_PRIVATE_TOKEN: ${{ secrets.GHL_PRIVATE_TOKEN }}
+          ALERT_CONTACT_ID: ${{ secrets.ALERT_CONTACT_ID }}
+          CODE: ${{ steps.check.outputs.code }}
+        run: |
+          CODE="${CODE:-unknown}"
+          [ "$CODE" = "000" ] && CODE="no response / timeout"
+          MSG="Website hourly check failed (HTTP ${CODE}). Rentals/invoice checks did not run."
+          URL="https://services.leadconnectorhq.com/conversations/messages"
+          FAILED=0
+          send() {
+            curl --max-time 30 -sS -o /dev/null -w '%{http_code}\n' -X POST "$URL" \
+              -H "Authorization: Bearer ${GHL_PRIVATE_TOKEN}" \
+              -H "Version: 2021-04-15" \
+              -H "Content-Type: application/json" \
+              -d "$1" || echo "send error"
+          }
+          SMS=$(jq -n --arg c "$ALERT_CONTACT_ID" --arg m "$MSG" '{type:"SMS",contactId:$c,message:$m}')
+          EML=$(jq -n --arg c "$ALERT_CONTACT_ID" --arg m "$MSG" '{type:"Email",contactId:$c,subject:"Website hourly check failed",html:("<p>"+$m+"</p>")}')
+          echo "SMS:";   send "$SMS"
+          echo "Email:"; send "$EML"
+          # Keep the job red so GitHub also emails the repo owner.
+          exit 1
