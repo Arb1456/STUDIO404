@@ -33,6 +33,15 @@ export async function textAndre(message: string) {
     }
 }
 
+/** Same text, but throws when GHL refuses it (textAndre swallows errors on purpose for the invoice route). */
+export async function textAndreOrThrow(message: string) {
+    await ghl('/conversations/messages', {
+        method: 'POST',
+        version: '2021-04-15',
+        body: JSON.stringify({ type: 'SMS', contactId: ALERT_CONTACT_ID, message }),
+    });
+}
+
 /** Email to André's own contact (from the studio address, as GHL sends it). Throws on failure. */
 export async function emailAndre(subject: string, html: string) {
     await ghl('/conversations/messages', {

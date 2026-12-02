@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { RENTAL_CALENDAR_HOURS, torontoDate } from '@/lib/rental-invoice';
 import { SESSION_CALENDARS } from '@/lib/session-invoice';
-import { depositPaidFor as depositPaidForRaw, emailAndre, ghl as ghlRaw, LOCATION_ID, textAndre } from '@/lib/ghl-server';
+import { depositPaidFor as depositPaidForRaw, emailAndre, ghl as ghlRaw, LOCATION_ID, textAndreOrThrow } from '@/lib/ghl-server';
 import {
     ALERT_STATE_VALUE_ID, ALERT_STATE_VALUE_NAME, CARD_FIELD_IDS, CONTRACT_LEDGER_FIELD_ID,
     HEARTBEAT_VALUE_ID, HEARTBEAT_VALUE_NAME, RENTALS_PIPELINE_ID, STAGE_IDS, isConfigured,
@@ -35,6 +35,10 @@ const TEST_CONTACT_ID = '99wxsnal4VONAdKgNOZo';
 const RENTAL_LEDGER_FIELD_ID = '1XRNhPKAYlS5bSXqfEWF';
 const SESSION_LEDGER_FIELD_ID = 'boUbHwR8gTnBoUe1t1Qe';
 const CONCURRENCY = 3;
+/** Stop starting new appointment work after this long (maxDuration is 60 s; leave room for alerts + heartbeat). */
+const BUDGET_MS = 40_000;
+const INVOICE_LOOKBACK_DAYS = 120;
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** GHL answers 429 when called in bursts: wait and retry (reads and our own writes are safe to repeat on a 429, which means "not processed"). */
 async function retry429<T>(fn: () => Promise<T>): Promise<T> {
@@ -110,6 +114,8 @@ function rentalInvoicesFor(all: any[], startIso: string, now: Date): RentalInvoi
     for (const inv of all) {
         const items: any[] = inv.invoiceItems ?? [];
         if (!items.some((it) => stripHtml(it.description).includes(needle))) continue;
+        const issued = new Date(inv.issueDate ?? inv.createdAt ?? inv.updatedAt ?? '').getTime();
+        if (!Number.isNaN(issued) && issued < new Date(startIso).getTime() - INVOICE_LOOKBACK_DAYS * DAY) continue; // same date label, a previous year
         const names = items.map((it) => String(it.name ?? ''));
         const number = inv.invoiceNumber != null ? String(inv.invoiceNumber) : undefined;
         const schedules: any[] = inv.paymentSchedule?.schedules ?? [];
@@ -216,18 +222,31 @@ export async function GET(req: Request) {
     const configured = isConfigured();
     const errors: string[] = [];
     const counts: Record<string, number> = { rentals: 0, sessions: 0, invoices: 0, cards: 0, create: 0, update: 0, contractUnknown: 0 };
-    const from = new Date(now.getTime() - 30 * DAY);
+    const started = Date.now();
+    let timeUp = false;
+    const outOfTime = () => { if (Date.now() - started > BUDGET_MS) { timeUp = true; } return timeUp; };
+    // Hourly window: 7 days back. ?from=YYYY-MM-DD widens it (one-time backfill).
+    const fromParam = url.searchParams.get('from');
+    let from = new Date(now.getTime() - 7 * DAY);
+    if (fromParam) {
+        const d = new Date(`${fromParam}T00:00:00-05:00`);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(fromParam) || Number.isNaN(d.getTime()) || d.getTime() >= now.getTime() || d.getTime() < now.getTime() - 365 * DAY)
+            return NextResponse.json({ error: 'from must be YYYY-MM-DD, in the past year' }, { status: 400 });
+        from = d;
+    }
     const to = new Date(now.getTime() + 60 * DAY);
 
     // Previous heartbeat + alert state (only when the custom values exist).
     let lastHeartbeat: Heartbeat | null = null;
     let alertState: AlertState = {};
+    let stateReadOk = true;
     if (configured) {
         try {
             const { customValues } = await ghl<{ customValues: any[] }>(`/locations/${LOCATION_ID}/customValues`);
             lastHeartbeat = await readValue<Heartbeat>(HEARTBEAT_VALUE_ID, customValues);
             alertState = (await readValue<AlertState>(ALERT_STATE_VALUE_ID, customValues)) ?? {};
         } catch (err) {
+            stateReadOk = false;
             errors.push(`state read: ${msg(err)}`);
         }
     }
@@ -249,8 +268,9 @@ export async function GET(req: Request) {
 
     const fatal = rentalCalendarsRead === 0;
     let cards: any[] = [];
+    let cardsOk = true;
     if (!fatal && configured) {
-        try { cards = await readCards(); } catch (err) { errors.push(`cards read: ${msg(err)}`); }
+        try { cards = await readCards(); } catch (err) { cardsOk = false; errors.push(`cards read: ${msg(err)}`); }
     }
     const stageName = new Map(Object.entries(STAGE_IDS).map(([name, id]) => [id, name as Stage]));
     const cardByAppt = new Map<string, any>();
@@ -269,6 +289,7 @@ export async function GET(req: Request) {
 
     const facts: (RentalFacts & { invoiceLedger: string; hours: number })[] = [];
     await pool(rentals, async ({ appt, hours }) => {
+        if (outOfTime()) return;
         if (appt.contactId === TEST_CONTACT_ID) return;
         const dead = ['cancelled', 'invalid'].includes(appt.appointmentStatus);
         if (dead && !cardByAppt.has(appt.id)) return;
@@ -302,8 +323,8 @@ export async function GET(req: Request) {
     for (const [apptId, o] of cardByAppt) {
         const f = factByAppt.get(apptId);
         const day = cardDay(cardValue(o, CARD_FIELD_IDS.start));
-        const stage = stageName.get(o.pipelineStageId);
-        if (!stage) continue;
+        // A card in a stage we don't know is kept (no duplicate create) and treated as a stage the sync never moves.
+        const stage: Stage = stageName.get(o.pipelineStageId) ?? 'Flagged';
         cardStates.push({
             id: o.id, appointmentId: apptId, stage,
             start: f && day === torontoDate(new Date(f.start)) ? f.start : day,
@@ -315,7 +336,8 @@ export async function GET(req: Request) {
             },
         });
     }
-    const actions: CardAction[] = planCardActions(facts, cardStates, now);
+    // A failed cards read means we can't tell which rentals have a card: plan nothing rather than create duplicates.
+    const actions: CardAction[] = cardsOk || !configured ? planCardActions(facts, cardStates, now) : [];
     counts.create = actions.filter((a) => a.kind === 'create').length;
     counts.update = actions.filter((a) => a.kind === 'update').length;
 
@@ -353,6 +375,7 @@ export async function GET(req: Request) {
     const exp: Expectation[] = rentalInvoiceExpectations(futureFacts, now);
     const sessionRows: { appointmentId: string; contactId: string; name: string; start: string; createdAt: string; status: string; ledger: string }[] = [];
     await pool(sessions.filter((s) => s.contactId !== TEST_CONTACT_ID && new Date(s.startTime).getTime() > now.getTime()), async (s) => {
+        if (outOfTime()) return;
         try {
             const c = await contactOf(s.contactId);
             sessionRows.push({
@@ -364,6 +387,7 @@ export async function GET(req: Request) {
     counts.sessions = sessionRows.length;
     exp.push(...sessionInvoiceExpectations(sessionRows, now));
 
+    if (timeUp) errors.push('time budget reached: some bookings were not checked this run');
     const partial = errors.length > 0 && !fatal;
     const run: Heartbeat = { at: now.toISOString(), ok: !fatal && !partial, partial, mode, counts, errors: errors.slice(0, 10) };
     const problems: Problem[] = findProblems(exp, run, now);
@@ -372,22 +396,24 @@ export async function GET(req: Request) {
         const hb = heartbeatProblem(lastHeartbeat, now, rentalSoon);
         if (hb) problems.push(hb);
     }
-    const { send, state } = selectAlerts(problems, alertState, now);
+    const selected = selectAlerts(problems, alertState, now);
+    const send = stateReadOk ? selected.send : []; // can't dedupe without the stored state: stay quiet this run
+    const state = selected.state;
 
     const sent: string[] = [];
     if (configured) {
         for (const p of send) {
             try {
-                if (p.channel === 'sms') await textAndre(`Studio 404 check: ${p.message}`);
-                else await emailAndre('Studio 404 invoice check', `<p>${p.message}</p>`);
+                if (p.channel === 'sms') await textAndreOrThrow(`Studio 404 check: ${p.message}`);
+                else await emailAndre('Studio 404 invoice check', `<p>${escapeHtml(p.message)}</p>`);
                 sent.push(p.key);
             } catch (err) {
                 errors.push(`alert ${p.key}: ${msg(err)}`);
-                delete state[p.key]; // not delivered: try again next run
+                if (alertState[p.key] !== undefined) state[p.key] = alertState[p.key]; else delete state[p.key]; // not delivered: try again next run
             }
         }
         try {
-            await writeValue(ALERT_STATE_VALUE_ID, ALERT_STATE_VALUE_NAME, state);
+            if (stateReadOk) await writeValue(ALERT_STATE_VALUE_ID, ALERT_STATE_VALUE_NAME, state);
             await writeValue(HEARTBEAT_VALUE_ID, HEARTBEAT_VALUE_NAME, run);
         } catch (err) { errors.push(`state write: ${msg(err)}`); }
     }
