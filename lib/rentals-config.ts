@@ -29,6 +29,8 @@ export const CARD_FIELD_IDS = {
     deposit: '',
     remainder: '',
     reviewAt: '',
+    flag: '',
+    flagNote: '',
     appointmentId: 'CMRgG17zVoOY304Irkk8',
     start: 'WaYGzi5f7BHHYhdP3nKD',
 };
