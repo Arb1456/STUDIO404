@@ -98,11 +98,12 @@ export function findProblems(exp: Expectation[], run: Heartbeat, now: Date): Pro
     return out;
 }
 
-export function selectAlerts(problems: Problem[], state: AlertState, now: Date): { send: Problem[]; state: AlertState } {
+/** keepMissing: on a partial run a problem may be absent only because it wasn't checked, so keep its stored key. */
+export function selectAlerts(problems: Problem[], state: AlertState, now: Date, opts: { keepMissing?: boolean } = {}): { send: Problem[]; state: AlertState } {
     const byKey = new Map(problems.map((p) => [p.key, p]));
     const next: AlertState = {};
     for (const [k, v] of Object.entries(state)) {
-        if (!byKey.has(k)) continue; // fixed: drop so a recurrence alerts again
+        if (!byKey.has(k) && !opts.keepMissing) continue; // fixed: drop so a recurrence alerts again
         if (now.getTime() - new Date(parseState(v).at).getTime() > STATE_TTL) continue; // pruned: may re-alert
         next[k] = v;
     }

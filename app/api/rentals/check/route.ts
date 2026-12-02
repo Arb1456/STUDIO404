@@ -396,7 +396,7 @@ export async function GET(req: Request) {
         const hb = heartbeatProblem(lastHeartbeat, now, rentalSoon);
         if (hb) problems.push(hb);
     }
-    const selected = selectAlerts(problems, alertState, now);
+    const selected = selectAlerts(problems, alertState, now, { keepMissing: partial });
     const send = stateReadOk ? selected.send : []; // can't dedupe without the stored state: stay quiet this run
     const state = selected.state;
 
@@ -414,8 +414,10 @@ export async function GET(req: Request) {
         }
         try {
             if (stateReadOk) await writeValue(ALERT_STATE_VALUE_ID, ALERT_STATE_VALUE_NAME, state);
+        } catch (err) { errors.push(`alert state write: ${msg(err)}`); }
+        try {
             await writeValue(HEARTBEAT_VALUE_ID, HEARTBEAT_VALUE_NAME, run);
-        } catch (err) { errors.push(`state write: ${msg(err)}`); }
+        } catch (err) { errors.push(`heartbeat write: ${msg(err)}`); }
     }
 
     const body = {

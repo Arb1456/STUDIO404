@@ -155,3 +155,12 @@ test('failed run (ok false, not partial) is one email problem', () => {
     assert.equal(p[0].channel, 'email');
     assert.equal(findProblems([], hb({ ok: false, partial: true }), now).length, 1);
 });
+
+test('selectAlerts: keepMissing keeps stored keys whose problem is absent (partial run)', () => {
+    const now = new Date('2026-12-13T20:00:00Z');
+    const state = { A: `${now.toISOString()}|email` };
+    const kept = selectAlerts([], state, now, { keepMissing: true });
+    assert.deepEqual(kept.send, []);
+    assert.deepEqual(kept.state, state);
+    assert.deepEqual(selectAlerts([], state, now, { keepMissing: false }).state, {});
+});
