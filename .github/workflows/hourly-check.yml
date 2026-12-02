@@ -12,6 +12,12 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+# One check at a time; a slow run is never cancelled by the next one.
+concurrency:
+  group: hourly-check
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -30,35 +36,59 @@ jobs:
             "https://www.thestudio404.ca/api/rentals/check?key=${KEY}") || CODE="000"
           echo "code=${CODE}" >> "$GITHUB_OUTPUT"
           echo "HTTP ${CODE}"
+          jq -c '{mode, configured, partial, alertsFailed, counts, errorCount: (.errors|length)}' out.json 2>/dev/null || echo "(response not JSON)"
           if [ "$CODE" != "200" ]; then
-            echo "Check failed (HTTP ${CODE})."
+            echo "reason=HTTP ${CODE}" >> "$GITHUB_OUTPUT"
+            echo "::error::Check failed (HTTP ${CODE})."
             exit 1
           fi
           # 200 with configured:false is fine (pipeline may not exist yet).
-          jq -c '{mode, configured}' out.json 2>/dev/null || echo "(response not JSON)"
+          if [ "$(jq -r '.alertsFailed // false' out.json 2>/dev/null)" = "true" ]; then
+            echo "reason=the site could not deliver its own alerts" >> "$GITHUB_OUTPUT"
+            echo "::error::The check ran but could not deliver (or evaluate) its alerts (alertsFailed: true)."
+            exit 1
+          fi
+          if [ "$(jq -r '.mode // empty' out.json 2>/dev/null)" = "off" ]; then
+            echo "::warning::RENTALS_MODE is off: the check did nothing (no board sync, no invoice watch)."
+          fi
 
       - name: Alert André (SMS + email)
         if: failure()
         env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
           GHL_PRIVATE_TOKEN: ${{ secrets.GHL_PRIVATE_TOKEN }}
           ALERT_CONTACT_ID: ${{ secrets.ALERT_CONTACT_ID }}
           CODE: ${{ steps.check.outputs.code }}
+          REASON: ${{ steps.check.outputs.reason }}
         run: |
+          # Alert once per outage: only when the previous run of this workflow (any trigger) succeeded.
+          PREV=$(gh api "repos/${{ github.repository }}/actions/workflows/hourly-check.yml/runs?per_page=5" \
+            --jq "[.workflow_runs[] | select(.id != ${RUN_ID})][0].conclusion // \"none\"" 2>/dev/null) || PREV="unknown"
+          echo "Previous run conclusion: ${PREV}"
+          if [ "$PREV" != "success" ] && [ "$PREV" != "none" ] && [ "$PREV" != "unknown" ]; then
+            echo "::error::Check still failing (${REASON:-unknown}); André was already alerted when it started."
+            exit 1
+          fi
           CODE="${CODE:-unknown}"
           [ "$CODE" = "000" ] && CODE="no response / timeout"
-          MSG="Website hourly check failed (HTTP ${CODE}). Rentals/invoice checks did not run."
+          MSG="Website hourly check failed (${REASON:-HTTP ${CODE}}). Rentals/invoice checks may not have run."
+          [ "$CODE" = "no response / timeout" ] && MSG="Website hourly check failed (no response / timeout). Rentals/invoice checks did not run."
           URL="https://services.leadconnectorhq.com/conversations/messages"
           FAILED=0
           send() {
-            curl --max-time 30 -sS -o /dev/null -w '%{http_code}\n' -X POST "$URL" \
+            local code
+            code=$(curl --max-time 30 -sS -o /dev/null -w '%{http_code}' -X POST "$URL" \
               -H "Authorization: Bearer ${GHL_PRIVATE_TOKEN}" \
               -H "Version: 2021-04-15" \
               -H "Content-Type: application/json" \
-              -d "$1" || echo "send error"
+              -d "$2") || code="000"
+            echo "$1: HTTP ${code}"
+            case "$code" in 2??) ;; *) echo "::error::Alert delivery failed ($1, HTTP ${code})"; FAILED=1 ;; esac
           }
           SMS=$(jq -n --arg c "$ALERT_CONTACT_ID" --arg m "$MSG" '{type:"SMS",contactId:$c,message:$m}')
           EML=$(jq -n --arg c "$ALERT_CONTACT_ID" --arg m "$MSG" '{type:"Email",contactId:$c,subject:"Website hourly check failed",html:("<p>"+$m+"</p>")}')
-          echo "SMS:";   send "$SMS"
-          echo "Email:"; send "$EML"
+          send SMS "$SMS"
+          send Email "$EML"
           # Keep the job red so GitHub also emails the repo owner.
           exit 1
