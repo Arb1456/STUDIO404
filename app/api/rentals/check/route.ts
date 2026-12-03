@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
+import { waitUntil } from '@vercel/functions';
 import { RENTAL_CALENDAR_HOURS, torontoDate } from '@/lib/rental-invoice';
 import { SESSION_CALENDARS } from '@/lib/session-invoice';
 import { depositPaidFor as depositPaidForRaw, emailAndre, ghl as ghlRaw, LOCATION_ID, textAndreOrThrow } from '@/lib/ghl-server';
@@ -12,7 +13,7 @@ import {
     type CardAction, type CardState, type Checklist, type RentalFacts, type RentalInvoice, type Stage,
 } from '@/lib/rentals';
 import {
-    digestAlerts, findProblems, hasHeartbeat, heartbeatProblem, rentalInvoiceExpectations, selectAlerts, sessionInvoiceExpectations,
+    digestAlerts, findProblems, hasHeartbeat, heartbeatProblem, rentalInvoiceExpectations, selectAlerts, sessionInvoiceExpectations, timerStatus,
     type AlertState, type Expectation, type Heartbeat, type Problem, type SessionRow,
 } from '@/lib/watchdog';
 import {
@@ -21,7 +22,8 @@ import {
 } from '@/lib/photo-sessions';
 
 /**
- * Hourly rentals check, called by a scheduler with ?key=RENTALS_CHECK_KEY.
+ * Hourly rentals check, called every hour by cron-job.org with ?quiet=1 (see GET below), or by hand / the GitHub
+ * Action (workflow_dispatch) for a full answer. Key: header x-check-key or ?key=RENTALS_CHECK_KEY.
  *   1. Reads every rental appointment (now-30d .. now+60d) and works out its checklist + stage.
  *   2. Syncs the "Rentals" pipeline cards (live mode only; log mode just counts).
  *   3. Reconciles invoices: every rental and session should have an invoice by its due time.
@@ -253,10 +255,32 @@ function fieldPayload(fields: Partial<Checklist & { start: string }>, extra: { r
     return out;
 }
 
+/**
+ * Key from the `x-check-key` header (preferred: stays out of URLs and logs) or `?key=`.
+ * `?quiet=1` = the outside hourly timer (cron-job.org, Dec 2 2026; GitHub's cron never fired): it gets an instant
+ * ok/503 about the PREVIOUS run (no client details), and this run continues in the background (waitUntil), because
+ * a full run takes 20-30 s and free timers give up at 30 s.
+ */
 export async function GET(req: Request) {
     const url = new URL(req.url);
-    if (!keyOk(url.searchParams.get('key'))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    if (!keyOk(req.headers.get('x-check-key') ?? url.searchParams.get('key'))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    if (url.searchParams.get('quiet') !== '1') return runCheck(url);
 
+    let last: unknown = null;
+    let readOk = true;
+    try {
+        const { customValues } = await ghl<{ customValues: any[] }>(`/locations/${LOCATION_ID}/customValues`);
+        last = await readValue<unknown>(HEARTBEAT_VALUE_ID, customValues);
+    } catch (err) {
+        readOk = false;
+        console.error('hourly-check: heartbeat read failed', err);
+    }
+    waitUntil(runCheck(url).then(() => undefined).catch((err) => console.error('hourly-check: background run failed', err)));
+    const s = readOk ? timerStatus(last, new Date()) : { ok: false, reason: 'could not read the last run' };
+    return NextResponse.json(s, { status: s.ok ? 200 : 503 });
+}
+
+async function runCheck(url: URL) {
     const mode = (process.env.RENTALS_MODE ?? 'off') as Mode;
     if (mode !== 'log' && mode !== 'live') return NextResponse.json({ mode: 'off' });
 

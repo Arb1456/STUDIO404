@@ -178,7 +178,19 @@ export function heartbeatProblem(last: unknown, now: Date, rentalWithin24h: bool
     };
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+/**
+ * The outside hourly timer's answer (Dec 2 2026: GitHub's cron never fired, so a free external timer calls the check
+ * with ?quiet=1). It gets an instant reply about the PREVIOUS run (the new run continues in the background), so its
+ * failure email means: the check stopped running, or its last run failed outright. Never includes client details.
+ */
+export function timerStatus(last: unknown, now: Date): { ok: boolean; reason: string } {
+    if (heartbeatProblem(last, now, false)) return { ok: false, reason: 'the check has not finished a run in over 2 hours' };
+    const h = last as { ok?: unknown; partial?: unknown };
+    if (h.ok === false && h.partial !== true) return { ok: false, reason: 'the last run failed (no rental calendar could be read)' };
+    return { ok: true, reason: 'last run ok' };
+}
+
+const escapeHtml =(s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const issues = (n: number) => `${n} issue${n === 1 ? '' : 's'}`;
 
 /** One email for every new email problem and one SMS for every new sms problem (null when there are none). */

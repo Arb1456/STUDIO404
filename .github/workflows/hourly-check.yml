@@ -1,10 +1,9 @@
 name: Hourly website check
 
 on:
-  schedule:
-    # Changed from :07 on Dec 2: GitHub never registered the first schedule (0 scheduled runs in 21 h).
-    # Editing the cron line and pushing to main makes GitHub register it again.
-    - cron: '17 * * * *'
+  # No schedule since Dec 2 2026: GitHub's cron never fired here (0 runs at :07, :17 after re-registering).
+  # The hourly timer is cron-job.org calling /api/rentals/check?quiet=1 (it emails André when a run fails).
+  # This workflow stays for runs by hand (Actions > Run workflow), incl. the bad_key alert test.
   workflow_dispatch:
     inputs:
       bad_key:
