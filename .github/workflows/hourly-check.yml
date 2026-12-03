@@ -2,7 +2,9 @@ name: Hourly website check
 
 on:
   schedule:
-    - cron: '7 * * * *'
+    # Changed from :07 on Dec 2: GitHub never registered the first schedule (0 scheduled runs in 21 h).
+    # Editing the cron line and pushing to main makes GitHub register it again.
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       bad_key:
