@@ -34,7 +34,7 @@ jobs:
           KEY="$RENTALS_CHECK_KEY"
           if [ "$BAD_KEY" = "true" ]; then KEY="deliberately-wrong-key"; fi
           CODE=$(curl --max-time 90 -sS -o out.json -w '%{http_code}' \
-            "https://www.thestudio404.ca/api/rentals/check?key=${KEY}") || CODE="000"
+            -H "x-check-key: ${KEY}" "https://www.thestudio404.ca/api/rentals/check") || CODE="000"
           echo "code=${CODE}" >> "$GITHUB_OUTPUT"
           echo "HTTP ${CODE}"
           jq -c '{mode, configured, partial, alertsFailed, counts, errorCount: (.errors|length)}' out.json 2>/dev/null || echo "(response not JSON)"

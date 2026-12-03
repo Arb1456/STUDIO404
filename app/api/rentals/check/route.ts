@@ -23,7 +23,7 @@ import {
 
 /**
  * Hourly rentals check, called every hour by cron-job.org with ?quiet=1 (see GET below), or by hand / the GitHub
- * Action (workflow_dispatch) for a full answer. Key: header x-check-key or ?key=RENTALS_CHECK_KEY.
+ * Action (workflow_dispatch) for a full answer. Key: header x-check-key only (a key in the URL lands in logs; ?key= was dropped Dec 3 2026).
  *   1. Reads every rental appointment (now-30d .. now+60d) and works out its checklist + stage.
  *   2. Syncs the "Rentals" pipeline cards (live mode only; log mode just counts).
  *   3. Reconciles invoices: every rental and session should have an invoice by its due time.
@@ -218,14 +218,15 @@ function fieldPayload(fields: Partial<Checklist & { start: string }>, extra: { r
 }
 
 /**
- * Key from the `x-check-key` header (preferred: stays out of URLs and logs) or `?key=`.
+ * Key ONLY from the `x-check-key` header: a key in the URL lands in request logs and scheduler history, so
+ * `?key=` is refused (Dec 3 2026, security review Dec 1).
  * `?quiet=1` = the outside hourly timer (cron-job.org, Dec 2 2026; GitHub's cron never fired): it gets an instant
  * ok/503 about the PREVIOUS run (no client details), and this run continues in the background (waitUntil), because
  * a full run takes 20-30 s and free timers give up at 30 s.
  */
 export async function GET(req: Request) {
     const url = new URL(req.url);
-    if (!keyOk(req.headers.get('x-check-key') ?? url.searchParams.get('key'))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    if (!keyOk(req.headers.get('x-check-key'))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     if (url.searchParams.get('quiet') !== '1') return runCheck(url);
 
     let last: unknown = null;
