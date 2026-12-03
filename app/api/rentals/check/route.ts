@@ -15,6 +15,10 @@ import {
     digestAlerts, findProblems, hasHeartbeat, heartbeatProblem, rentalInvoiceExpectations, selectAlerts, sessionInvoiceExpectations,
     type AlertState, type Expectation, type Heartbeat, type Problem, type SessionRow,
 } from '@/lib/watchdog';
+import {
+    AUTO_FROM, PS_FIELD_IDS, PS_PIPELINE_ID, PS_STAGE_IDS, kindOf, planSessionMoves,
+    type PsCard, type PsFacts, type PsMove, type PsStage,
+} from '@/lib/photo-sessions';
 
 /**
  * Hourly rentals check, called by a scheduler with ?key=RENTALS_CHECK_KEY.
@@ -26,7 +30,11 @@ import {
  *   Response: HTTP 200 unless no rental calendar could be read (500). `alertsFailed: true` means an alert could
  *   not be delivered or evaluated; the GitHub Action treats that as a failure and alerts André itself.
  *
+ *   4b. Photo Sessions board: moves pre-shoot cards forward from GHL facts (invoice paid / shoot started -> Shoot Day,
+ *       etc., lib/photo-sessions.ts). Stage change + contact note only; nothing is sent to the client.
+ *
  * Switch: env RENTALS_MODE = off | log | live (default off).
+ * Switch: env PHOTO_SESSIONS_MODE = off | log | live (default off), independent of RENTALS_MODE (needs it log or live to run).
  * While lib/rentals-config.ts has empty ids the route is read-only: it writes nothing and sends nothing.
  */
 export const dynamic = 'force-dynamic';
@@ -452,6 +460,70 @@ export async function GET(req: Request) {
     counts.sessions = sessionRows.length;
     exp.push(...sessionInvoiceExpectations(sessionRows, now));
 
+    // 4b. Photo Sessions board: pre-shoot moves from GHL facts (André, Dec 2: fine as long as nothing is sent).
+    const psMode = (process.env.PHOTO_SESSIONS_MODE ?? 'off') as Mode;
+    let sessionMoves: (PsMove & { done: boolean })[] = [];
+    if (psMode === 'log' || psMode === 'live') {
+        try {
+            const stageById = new Map(Object.entries(PS_STAGE_IDS).map(([name, id]) => [id, name]));
+            const apptById = new Map(sessions.map((s) => [s.id, s]));
+            const contactByCard = new Map<string, string>();
+            const typeByCard = new Map<string, string | undefined>();
+            const psCards: PsCard[] = [];
+            for (const o of await readSessionCards()) {
+                const stage = stageById.get(o.pipelineStageId) ?? '?';
+                const appointmentId = cardValue(o, PS_FIELD_IDS.appointmentId);
+                if (!appointmentId || !AUTO_FROM.includes(stage as PsStage)) continue;
+                psCards.push({
+                    id: o.id, name: o.name, stage, appointmentId,
+                    hold: cardValue(o, PS_FIELD_IDS.hold), holdUntil: cardDay(cardValue(o, PS_FIELD_IDS.holdUntil)),
+                });
+                contactByCard.set(o.id, o.contactId);
+                typeByCard.set(o.id, cardValue(o, PS_FIELD_IDS.sessionType));
+            }
+            const psFacts = new Map<string, PsFacts>();
+            await pool(psCards, async (c) => {
+                if (outOfTime()) return;
+                try {
+                    const appt = apptById.get(c.appointmentId)
+                        ?? (await ghl<{ appointment?: any }>(`/calendars/events/appointments/${c.appointmentId}`)).appointment;
+                    if (!appt || appt.deleted) return;
+                    const contact = await contactOf(appt.contactId);
+                    const invs = await invoicesOf(appt.contactId);
+                    psFacts.set(c.appointmentId, {
+                        kind: kindOf(typeByCard.get(c.id)), tags: contact.tags, status: String(appt.appointmentStatus ?? ''),
+                        start: new Date(appt.startTime).toISOString(),
+                        bookedAt: new Date(appt.dateAdded ?? appt.createdAt ?? appt.startTime).toISOString(),
+                        invoices: invs.map((inv) => ({ status: String(inv.status ?? ''), issuedAt: String(inv.issueDate ?? inv.createdAt ?? '') })),
+                    });
+                } catch (err) { errors.push(`photo session card ${c.id}: ${msg(err)}`); }
+            });
+            const plan = planSessionMoves(psCards, psFacts, now);
+            counts.sessionMoves = plan.moves.length;
+            if (plan.blocked) {
+                errors.push(`photo sessions breaker: ${plan.blocked} card moves planned in one run, none made`);
+                extraProblems.push({
+                    key: `ps-move-breaker:${torontoDate(now)}`,
+                    message: `The hourly check wanted to move ${plan.blocked} Photo Sessions cards at once, so it moved none. Check the board (pipeline.py board / sync).`,
+                    channel: 'email',
+                });
+            }
+            sessionMoves = plan.moves.map((m) => ({ ...m, done: false }));
+            if (psMode === 'live') {
+                await pool(sessionMoves, async (m) => {
+                    try {
+                        await ghl(`/opportunities/${m.cardId}`, { method: 'PUT', body: JSON.stringify({ pipelineStageId: PS_STAGE_IDS[m.to] }) });
+                        m.done = true;
+                        const contactId = contactByCard.get(m.cardId);
+                        if (contactId) await ghl(`/contacts/${contactId}/notes`, {
+                            method: 'POST', body: JSON.stringify({ body: `[Photo Sessions pipeline] card moved ${m.from} -> ${m.to} (hourly check)` }),
+                        });
+                    } catch (err) { errors.push(`photo session move ${m.name}: ${msg(err)}`); }
+                });
+            }
+        } catch (err) { errors.push(`photo sessions: ${msg(err)}`); }
+    }
+
     if (timeUp) errors.push('time budget reached: some bookings were not checked this run');
     const partial = errors.length > 0 && !fatal;
     const runStatus = (): Heartbeat => {
@@ -528,8 +600,23 @@ export async function GET(req: Request) {
             return { ...a, name: f?.name, date: f ? torontoDate(new Date(f.start)) : undefined };
         }),
         ...(configured ? { sent } : { wouldSend }),
+        photoSessions: { mode: psMode, moves: sessionMoves },
     };
     return NextResponse.json(body, { status: fatal ? 500 : 200 });
+}
+
+/** Open cards of the Photo Sessions board (only open cards can need a pre-shoot move). */
+async function readSessionCards(): Promise<any[]> {
+    const out: any[] = [];
+    for (let page = 1; page <= 5; page++) {
+        const r = await ghl<{ opportunities?: any[] }>(
+            `/opportunities/search?location_id=${LOCATION_ID}&pipeline_id=${PS_PIPELINE_ID}&status=open&limit=100&page=${page}`,
+        );
+        const ops = r.opportunities ?? [];
+        out.push(...ops);
+        if (ops.length < 100) return out;
+    }
+    throw new Error('photo session cards read: page cap (5 pages) reached');
 }
 
 function byCardAppt(cards: CardState[], cardId: string): string {
