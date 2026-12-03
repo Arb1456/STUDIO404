@@ -193,3 +193,96 @@ test('create breaker: backfill (?from) allows creates up to 80', () => {
     assert.ok(r.actions.includes(upd));
     assert.equal(limitCreates(creates(30), { backfill: true }).blocked, 0);
 });
+
+// ---- matchRentalInvoices: tie a contact's invoices to their rentals (Dec 3 2026: hand-made and moved-booking invoices) ----
+import { matchRentalInvoices } from '../lib/rentals.ts';
+
+const inv = (o = {}) => ({
+    invoiceNumber: '000900', name: 'New invoice', title: 'INVOICE', status: 'sent',
+    issueDate: '2026-11-20', dueDate: '2026-12-20T04:59:59Z', invoiceItems: [], ...o,
+});
+const item = (name, description = '') => ({ name, description });
+const now3 = new Date('2026-12-03T20:00:00Z');
+const DEC5 = '2026-12-05T14:00:00Z';   // 9 AM Toronto
+const NOV30 = '2026-11-30T15:00:00Z';  // 10 AM Toronto
+const DEC15 = '2026-12-15T13:00:00Z';
+
+test('match: "<Mon D> rental" in an item description (auto-invoice) still matches', () => {
+    const m = matchRentalInvoices([inv({ invoiceItems: [item('1h Rental – Remainder', '<p>Dec 5 rental (deposit already paid)</p>')] })], [DEC5], now3);
+    assert.deepEqual(m.get(DEC5).map((i) => i.kind), ['remainder']);
+});
+
+test('match: date only in the invoice name, with an ordinal ("Dec 5th")', () => {
+    const m = matchRentalInvoices([inv({ name: 'Claude Andrea Dec 5th 3h Rental Invoice', status: 'paid', invoiceItems: [item('Studio Rental - 3h Rental')] })], [DEC5], now3);
+    assert.deepEqual(m.get(DEC5), [{ kind: 'full', status: 'paid', number: '000900' }]);
+    const c = deriveChecklist(facts({ invoices: m.get(DEC5) }));
+    assert.equal(c.deposit, 'Not needed');
+    assert.equal(c.remainder, 'Paid');
+});
+
+test('match: any rental item that is not a remainder counts as full ("5h Rental — Custom Price")', () => {
+    const m = matchRentalInvoices([inv({ name: 'Dec 15 5h Rental Kheyi', invoiceItems: [item('5h Rental — Custom Price')] })], [DEC15], now3);
+    assert.deepEqual(m.get(DEC15).map((i) => i.kind), ['full']);
+});
+
+test('match: overtime / added time is a charge, never the rental payment', () => {
+    const m = matchRentalInvoices([inv({ invoiceItems: [item('Overtime – 2 hours', 'Mon Nov 30 rental, booked 10:00 AM to 12:00 PM')] })], [NOV30], now3);
+    assert.deepEqual(m.get(NOV30).map((i) => i.kind), ['charge']);
+});
+
+test('match: invoice dated for a day with no booking goes to the nearest rental within 7 days (booking moved)', () => {
+    const moved = inv({ name: 'Nov 27 2h Rental – Donald', status: 'paid', invoiceItems: [item('2h Rental – Remainder', 'Nov 27 rental (deposit already paid)')] });
+    const m = matchRentalInvoices([moved], [NOV30, DEC15], now3);
+    assert.deepEqual(m.get(NOV30).map((i) => i.status), ['paid']);
+    assert.equal(m.get(DEC15).length, 0);
+});
+
+test('match: a dated invoice more than 7 days from every rental stays unmatched', () => {
+    const old = inv({ name: 'Nov 10 1h Rental', invoiceItems: [item('1h Rental – Remainder', 'Nov 10 rental')] });
+    assert.equal(matchRentalInvoices([old], [NOV30], now3).get(NOV30).length, 0);
+});
+
+test('match: undated rental invoice issued 14 days before to 3 days after the rental goes to the closest rental', () => {
+    const undated = inv({ issueDate: '2026-11-26', status: 'paid', invoiceItems: [item('1h Rental – Remainder')] });
+    const m = matchRentalInvoices([undated], [NOV30, DEC15], now3);
+    assert.equal(m.get(NOV30).length, 1);
+    assert.equal(m.get(DEC15).length, 0);
+});
+
+test('match: old undated invoices (regular renter) are ignored', () => {
+    const old = inv({ issueDate: '2026-10-01', status: 'paid', invoiceItems: [item('1h Rental – Remainder')] });
+    assert.equal(matchRentalInvoices([old], [NOV30], now3).get(NOV30).length, 0);
+});
+
+test('match: fallbacks only fill rentals that have no exact match', () => {
+    const exact = inv({ invoiceNumber: '1', invoiceItems: [item('1h Rental – Remainder', 'Nov 30 rental')] });
+    const undated = inv({ invoiceNumber: '2', issueDate: '2026-11-28', invoiceItems: [item('1h Rental – Remainder')] });
+    const m = matchRentalInvoices([exact, undated], [NOV30], now3);
+    assert.deepEqual(m.get(NOV30).map((i) => i.number), ['1']);
+});
+
+test('match: non-rental invoices (minis, custom items) are ignored', () => {
+    const mini = inv({ name: 'Dec 5 Holiday Mini – X', invoiceItems: [item('Holiday Mini – Balance', 'Dec 5 session')] });
+    const custom = inv({ name: 'One-time', issueDate: '2026-12-01', invoiceItems: [item('Custom Item')] });
+    assert.equal(matchRentalInvoices([mini, custom], [DEC5], now3).get(DEC5).length, 0);
+});
+
+test('match: two-part schedule = deposit + remainder', () => {
+    const two = inv({ name: 'Dec 15 10h Rental – Donald', invoiceItems: [item('10h Studio Rental', 'Dec 15 rental')],
+        paymentSchedule: { schedules: [{ dueDate: '2026-12-01T05:00:00Z', status: 'pending' }, { dueDate: '2026-12-12T05:00:00Z', status: 'pending' }] } });
+    const m = matchRentalInvoices([two], [DEC15], now3);
+    assert.deepEqual(m.get(DEC15).map((i) => `${i.kind}:${i.status}`), ['deposit:overdue', 'remainder:sent']);
+});
+
+test("André's own contact never gets a card", () => {
+    const acts = planCardActions([facts({ contactId: 'wJCLuu5zR30XT3Ncx25K' })], [], before);
+    assert.equal(acts.length, 0);
+});
+
+test('match: an overtime charge on the rental day does not stop the moved invoice from matching (Donald, Nov 30)', () => {
+    const overtime = inv({ invoiceNumber: '762', invoiceItems: [item('Overtime – 2 hours', 'Mon Nov 30 rental, booked 10:00 AM to 12:00 PM')] });
+    const moved = inv({ invoiceNumber: '746', name: 'Nov 27 2h Rental – Donald', status: 'paid', invoiceItems: [item('2h Rental – Remainder', 'Nov 27 rental (deposit already paid)')] });
+    const m = matchRentalInvoices([overtime, moved], [NOV30], now3);
+    assert.deepEqual(m.get(NOV30).map((i) => `${i.number}:${i.kind}`).sort(), ['746:remainder', '762:charge']);
+    assert.equal(deriveChecklist(facts({ invoices: m.get(NOV30) })).remainder, 'Paid');
+});

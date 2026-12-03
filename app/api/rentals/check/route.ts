@@ -9,8 +9,8 @@ import {
     HEARTBEAT_VALUE_ID, HEARTBEAT_VALUE_NAME, RENTALS_PIPELINE_ID, STAGE_IDS, isConfigured,
 } from '@/lib/rentals-config';
 import {
-    limitCreates, planCardActions, reviewSendAt,
-    type CardAction, type CardState, type Checklist, type RentalFacts, type RentalInvoice, type Stage,
+    OWN_CONTACT_IDS, limitCreates, matchRentalInvoices, planCardActions, reviewSendAt,
+    type CardAction, type CardState, type Checklist, type RentalFacts, type Stage,
 } from '@/lib/rentals';
 import {
     digestAlerts, findProblems, hasHeartbeat, heartbeatProblem, rentalInvoiceExpectations, selectAlerts, sessionInvoiceExpectations, timerStatus,
@@ -52,7 +52,6 @@ const CONCURRENCY = 3;
 const BUDGET_MS = 35_000;
 /** Each alert send (one digest email, at most one digest SMS) gives up after this long. */
 const SEND_TIMEOUT_MS = 8_000;
-const INVOICE_LOOKBACK_DAYS = 120;
 
 /** GHL answers 429 when called in bursts: wait and retry (reads and our own writes are safe to repeat on a 429, which means "not processed"). */
 async function retry429<T>(fn: () => Promise<T>): Promise<T> {
@@ -113,47 +112,10 @@ async function readContact(id: string): Promise<Contact> {
     return { name, fields, tags: contact.tags ?? [] };
 }
 
-const stripHtml = (s: unknown) => String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** "Dec 15", the same label lib/rental-invoice.ts puts in "<label> rental". */
 function dayLabel(startIso: string): string {
     return new Date(`${torontoDate(new Date(startIso))}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
-function mapStatus(invoiceStatus: string, dueIso?: string, partPaid?: boolean, now = new Date()): RentalInvoice['status'] {
-    if (invoiceStatus === 'void') return 'void';
-    if (partPaid || invoiceStatus === 'paid') return 'paid';
-    if (invoiceStatus === 'draft') return 'draft';
-    if (invoiceStatus === 'overdue') return 'overdue';
-    if (dueIso && new Date(dueIso).getTime() < now.getTime()) return 'overdue';
-    return 'sent';
-}
-
-/** Invoices of one contact that belong to the rental starting at `startIso`, as RentalInvoice facts. */
-function rentalInvoicesFor(all: any[], startIso: string, now: Date): RentalInvoice[] {
-    const needle = `${dayLabel(startIso)} rental`;
-    const out: RentalInvoice[] = [];
-    for (const inv of all) {
-        const items: any[] = inv.invoiceItems ?? [];
-        if (!items.some((it) => stripHtml(it.description).includes(needle))) continue;
-        const issued = new Date(inv.issueDate ?? inv.createdAt ?? inv.updatedAt ?? '').getTime();
-        if (!Number.isNaN(issued) && issued < new Date(startIso).getTime() - INVOICE_LOOKBACK_DAYS * DAY) continue; // same date label, a previous year
-        const names = items.map((it) => String(it.name ?? ''));
-        const number = inv.invoiceNumber != null ? String(inv.invoiceNumber) : undefined;
-        const schedules: any[] = inv.paymentSchedule?.schedules ?? [];
-        const isCharge = /charge/i.test(String(inv.title ?? '')) || /charge/i.test(String(inv.name ?? '')) || names.some((n) => /charge/i.test(n));
-        if (isCharge) out.push({ kind: 'charge', status: mapStatus(inv.status, inv.dueDate, false, now), number });
-        else if (names.some((n) => /Remainder/i.test(n))) out.push({ kind: 'remainder', status: mapStatus(inv.status, inv.dueDate, false, now), number });
-        else if (names.some((n) => /Studio Rental/i.test(n))) {
-            if (schedules.length >= 2) {
-                out.push({ kind: 'deposit', status: mapStatus(inv.status, schedules[0].dueDate, schedules[0].status === 'paid', now), number });
-                const rest = schedules.slice(1);
-                const unpaid = rest.find((s) => s.status !== 'paid');
-                out.push({ kind: 'remainder', status: mapStatus(inv.status, (unpaid ?? rest[0]).dueDate, !unpaid, now), number });
-            } else out.push({ kind: 'full', status: mapStatus(inv.status, inv.dueDate, false, now), number });
-        }
-    }
-    return out;
 }
 
 /** Studio Client Agreement documents: contactId -> completed documents' creation times (null + error when unknown). */
@@ -365,7 +327,7 @@ async function runCheck(url: URL) {
     const facts: (RentalFacts & { invoiceLedger: string; hours: number })[] = [];
     await pool(rentals, async ({ appt, hours }) => {
         if (outOfTime()) return;
-        if (appt.contactId === TEST_CONTACT_ID) return;
+        if (appt.contactId === TEST_CONTACT_ID || OWN_CONTACT_IDS.has(appt.contactId)) return;
         const dead = ['cancelled', 'invalid'].includes(appt.appointmentStatus);
         if (dead && !cardByAppt.has(appt.id)) return;
         try {
@@ -383,7 +345,10 @@ async function runCheck(url: URL) {
                 start: new Date(appt.startTime).toISOString(), end: new Date(appt.endTime).toISOString(), createdAt,
                 status: appt.appointmentStatus, online, onlineDepositPaid,
                 contractSentLedger: contractLedger, contractSigned,
-                invoices: rentalInvoicesFor(invs, appt.startTime, now),
+                // All of this contact's live rentals in the window, so a moved or undated invoice goes to the right one.
+                invoices: matchRentalInvoices(invs, [...new Set([appt.startTime, ...rentals
+                    .filter((r) => r.appt.contactId === appt.contactId && !['cancelled', 'invalid'].includes(r.appt.appointmentStatus))
+                    .map((r) => r.appt.startTime)])], now).get(appt.startTime) ?? [],
                 invoiceLedger: contact.fields.get(RENTAL_LEDGER_FIELD_ID) ?? '', hours,
             });
         } catch (err) { errors.push(`rental ${appt.id}: ${msg(err)}`); }
