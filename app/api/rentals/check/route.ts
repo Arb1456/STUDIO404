@@ -326,6 +326,11 @@ async function runCheck(url: URL) {
     };
 
     const facts: (RentalFacts & { invoiceLedger: string; hours: number })[] = [];
+    // Soonest upcoming first, then the past week newest first: if the time budget runs out, what's skipped is
+    // what matters least (Dec 4: runs were hitting the budget and could skip tomorrow's rental).
+    const nowMs = now.getTime();
+    const urgency = (iso: string) => { const t = new Date(iso).getTime(); return t >= nowMs ? t - nowMs : 365 * DAY + (nowMs - t); };
+    rentals.sort((a, b) => urgency(a.appt.startTime) - urgency(b.appt.startTime));
     await pool(rentals, async ({ appt, hours }) => {
         if (outOfTime()) return;
         if (appt.contactId === TEST_CONTACT_ID || OWN_CONTACT_IDS.has(appt.contactId)) return;
@@ -335,7 +340,10 @@ async function runCheck(url: URL) {
             const online = appt.createdBy?.source === 'booking_widget';
             const contact = await contactOf(appt.contactId);
             const invs = await invoicesOf(appt.contactId);
-            const onlineDepositPaid = online ? await depositPaidFor(appt.contactId, appt.id) : 0;
+            // The deposit lookup is the heaviest GHL work (orders, often each order in full, then transactions).
+            // A deposit the card already shows as Paid stays paid, so skip it (1 = "paid", only compared to 0).
+            const cardSaysPaid = cardValue(cardByAppt.get(appt.id) ?? {}, CARD_FIELD_IDS.deposit) === 'Paid';
+            const onlineDepositPaid = !online ? 0 : cardSaysPaid ? 1 : await depositPaidFor(appt.contactId, appt.id);
             if (!appt.dateAdded) errors.push(`rental ${appt.id}: no dateAdded, used ${appt.createdAt ? 'createdAt' : 'the start time'} as booking time`);
             const createdAt = new Date(appt.dateAdded ?? appt.createdAt ?? appt.startTime).toISOString();
             const contractLedger = contact.fields.get(CONTRACT_LEDGER_FIELD_ID) ?? '';
